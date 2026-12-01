@@ -31,6 +31,7 @@ export function createRuntime(config: Config) {
     server: { publicKey: identity.publicKey, fingerprint: identity.fingerprint },
     publicUrl: config.publicUrl,
     corsOrigin: config.corsOrigin,
+    trustProxyHops: config.trustProxyHops,
     autoApproveEnrollment: config.autoApproveEnrollment,
   });
 
@@ -38,7 +39,7 @@ export function createRuntime(config: Config) {
   const consoleWss = new WebSocketServer({ noServer: true, maxPayload: MAX_CONSOLE_FRAME_BYTES });
   const deviceWss = new WebSocketServer({ noServer: true, maxPayload: MAX_DEVICE_FRAME_BYTES });
   attachConsoleHub(consoleWss, sessions, fleet);
-  attachDeviceGateway({ wss: deviceWss, registry, fleet, serverPrivateKey: identity.privateKey });
+  attachDeviceGateway({ wss: deviceWss, registry, fleet, serverPrivateKey: identity.privateKey, trustProxyHops: config.trustProxyHops });
 
   server.on("upgrade", (request, socket, head) => {
     const { pathname } = new URL(request.url ?? "/", "http://localhost");

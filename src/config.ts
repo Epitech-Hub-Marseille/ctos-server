@@ -19,6 +19,8 @@ const schema = z.object({
   PUBLIC_URL: z.string().default("http://localhost:8080"),
   SESSION_SECRET: z.string().min(32, "SESSION_SECRET must be at least 32 characters"),
   SESSION_TTL_HOURS: z.coerce.number().positive().default(8),
+  /** Number of reverse proxies in front of the server. 0 means connect directly, never trust forwarded headers. */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
   /** Set only when the console is served from another origin than the API. */
   CORS_ORIGIN: z.string().optional(),
   /** Demo only: approves every enrollment request on arrival. Refused when NODE_ENV=production. */
@@ -122,6 +124,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     sessionSecret: raw.SESSION_SECRET,
     sessionTtlHours: raw.SESSION_TTL_HOURS,
     corsOrigin: raw.CORS_ORIGIN,
+    trustProxyHops: raw.TRUST_PROXY_HOPS,
     autoApproveEnrollment: raw.DEV_AUTO_APPROVE_ENROLLMENT,
     ldap,
     ldapGroups: { admin: raw.LDAP_ADMIN_GROUPS, operator: raw.LDAP_OPERATOR_GROUPS, viewer: raw.LDAP_VIEWER_GROUPS } satisfies RoleGroups,

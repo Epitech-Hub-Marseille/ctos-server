@@ -23,6 +23,7 @@ export interface AppDependencies {
   server: { publicKey: string; fingerprint: string };
   publicUrl: string;
   corsOrigin?: string;
+  trustProxyHops: number;
   autoApproveEnrollment: boolean;
 }
 
@@ -49,6 +50,7 @@ export function createApp(deps: AppDependencies) {
   const user = (res: Response) => res.locals.user as SessionUser;
 
   app.disable("x-powered-by");
+  app.set("trust proxy", deps.trustProxyHops);
   app.use(express.json({ limit: "16kb" }));
 
   if (deps.corsOrigin) {

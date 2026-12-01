@@ -82,3 +82,17 @@ describe("SlidingWindowLimiter", () => {
     expect(limiter.allow("b", 0)).toBe(true);
   });
 });
+
+describe("clientAddress", () => {
+  const request = (forwarded: string | undefined) =>
+    ({ socket: { remoteAddress: "10.0.0.2" }, headers: forwarded ? { "x-forwarded-for": forwarded } : {} }) as never;
+
+  it("ignores_forwarded_headers_without_a_trusted_proxy", async () => {
+    const { clientAddress } = await import("./gateway.js");
+    expect(clientAddress(request("1.2.3.4"), 0)).toBe("10.0.0.2");
+  });
+  it("takes_the_entry_added_by_the_trusted_proxy_not_the_one_the_client_wrote", async () => {
+    const { clientAddress } = await import("./gateway.js");
+    expect(clientAddress(request("6.6.6.6, 203.0.113.9"), 1)).toBe("203.0.113.9");
+  });
+});

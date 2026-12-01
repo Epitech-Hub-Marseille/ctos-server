@@ -12,6 +12,17 @@ import type { DeviceRegistry } from "./registry.js";
 
 const HANDSHAKES_PER_MINUTE = 30;
 
+/**
+ * Address of the device. Behind N trusted proxies it is the Nth entry from the right of X-Forwarded-For,
+ * entries further left are written by the client and cannot be trusted.
+ */
+export function clientAddress(request: IncomingMessage, trustProxyHops: number): string {
+  const direct = request.socket.remoteAddress ?? "unknown";
+  if (trustProxyHops === 0) return direct;
+  const forwarded = String(request.headers["x-forwarded-for"] ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
+  return forwarded[forwarded.length - trustProxyHops] ?? direct;
+}
+
 type DeviceFrame = Extract<ServerMessage, never> | { type: "session.ready" | "command"; payload: unknown };
 
 interface GatewayOptions {
@@ -19,17 +30,18 @@ interface GatewayOptions {
   registry: DeviceRegistry;
   fleet: FleetService;
   serverPrivateKey: string;
+  trustProxyHops: number;
 }
 
 /**
  * Device endpoint. Runs the signed key exchange from ADR 0002, then exchanges encrypted frames.
  * Every failure before the session is ready closes with 4401 so a probe learns nothing.
  */
-export function attachDeviceGateway({ wss, registry, fleet, serverPrivateKey }: GatewayOptions): void {
+export function attachDeviceGateway({ wss, registry, fleet, serverPrivateKey, trustProxyHops }: GatewayOptions): void {
   const limiter = new SlidingWindowLimiter(HANDSHAKES_PER_MINUTE, 60_000);
 
   wss.on("connection", (socket: WebSocket, request: IncomingMessage) => {
-    const address = request.socket.remoteAddress ?? "unknown";
+    const address = clientAddress(request, trustProxyHops);
     if (!limiter.allow(address)) return socket.close(CloseCode.RateLimited);
     new DeviceSession(socket, address, registry, fleet, serverPrivateKey).start();
   });
