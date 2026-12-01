@@ -16,8 +16,8 @@ COPY --from=build /app/ctos-api-contract /app/ctos-api-contract
 COPY --from=build /app/ctos-server/node_modules node_modules
 COPY --from=build /app/ctos-server/dist dist
 COPY --from=build /app/ctos-server/package.json .
-# The named volume mounted on /data inherits this owner, so the unprivileged user can write the registry and key.
-RUN mkdir /data && chown node:node /data
+# Named volumes mounted on /data and /simulator inherit this owner, so the unprivileged user can write the registry and key.
+RUN mkdir /data /simulator && chown node:node /data /simulator
 USER node
 EXPOSE 8080
 CMD ["node", "dist/index.js"]
