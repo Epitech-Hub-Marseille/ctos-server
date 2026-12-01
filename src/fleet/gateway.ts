@@ -1,0 +1,148 @@
+import type { IncomingMessage } from "node:http";
+import { randomUUID } from "node:crypto";
+import type { WebSocket, WebSocketServer } from "ws";
+import {
+  ChannelError, CloseCode, HANDSHAKE_TIMEOUT_MS, LINK_VERSION, MAX_FRAME_BYTES, MAX_MISSED_PONGS, PING_INTERVAL_MS,
+  ServerHandshake, parseAuth, parseDeviceMessage, parseHello, type DeviceMessage, type SecureChannel, type ServerMessage,
+} from "@ctos/contract/link";
+import { log } from "../log.js";
+import type { FleetService, DeviceConnection } from "./fleet.js";
+import { SlidingWindowLimiter } from "./limiter.js";
+import type { DeviceRegistry } from "./registry.js";
+
+const HANDSHAKES_PER_MINUTE = 30;
+
+type DeviceFrame = Extract<ServerMessage, never> | { type: "session.ready" | "command"; payload: unknown };
+
+interface GatewayOptions {
+  wss: WebSocketServer;
+  registry: DeviceRegistry;
+  fleet: FleetService;
+  serverPrivateKey: string;
+}
+
+/**
+ * Device endpoint. Runs the signed key exchange from ADR 0002, then exchanges encrypted frames.
+ * Every failure before the session is ready closes with 4401 so a probe learns nothing.
+ */
+export function attachDeviceGateway({ wss, registry, fleet, serverPrivateKey }: GatewayOptions): void {
+  const limiter = new SlidingWindowLimiter(HANDSHAKES_PER_MINUTE, 60_000);
+
+  wss.on("connection", (socket: WebSocket, request: IncomingMessage) => {
+    const address = request.socket.remoteAddress ?? "unknown";
+    if (!limiter.allow(address)) return socket.close(CloseCode.RateLimited);
+    new DeviceSession(socket, address, registry, fleet, serverPrivateKey).start();
+  });
+}
+
+class DeviceSession implements DeviceConnection {
+  private readonly handshake: ServerHandshake;
+  private channel: SecureChannel | null = null;
+  private deviceId: string | null = null;
+  private sendSeq = 0;
+  private receiveSeq = 0;
+  private missedPongs = 0;
+  private pingTimer: NodeJS.Timeout | undefined;
+  private handshakeTimer: NodeJS.Timeout | undefined;
+
+  constructor(
+    private readonly socket: WebSocket,
+    private readonly address: string,
+    private readonly registry: DeviceRegistry,
+    private readonly fleet: FleetService,
+    serverPrivateKey: string,
+  ) {
+    this.handshake = new ServerHandshake(serverPrivateKey);
+  }
+
+  start(): void {
+    this.handshakeTimer = setTimeout(() => this.socket.close(CloseCode.HandshakeTimeout), HANDSHAKE_TIMEOUT_MS);
+    this.socket.on("message", (data, isBinary) => this.onMessage(data as Buffer, isBinary));
+    this.socket.on("pong", () => { this.missedPongs = 0; });
+    this.socket.on("close", () => this.onClose());
+    this.socket.on("error", () => undefined); // close follows
+  }
+
+  sendCommand(payload: { commandId: string; action: string; params: Record<string, string | number | boolean>; direct: boolean }): boolean {
+    return this.sendFrame({ type: "command", payload });
+  }
+
+  close(code: number): void {
+    this.socket.close(code);
+  }
+
+  private onMessage(data: Buffer, isBinary: boolean): void {
+    try {
+      if (data.length > MAX_FRAME_BYTES) return this.socket.close(1009);
+      if (!this.channel) return this.onHandshakeMessage(data, isBinary);
+      if (!isBinary) return this.socket.close(CloseCode.ProtocolError);
+      this.onEncryptedFrame(data);
+    } catch (error) {
+      const code = error instanceof ChannelError ? CloseCode.ProtocolError : CloseCode.AuthFailed;
+      log("device.rejected", { address: this.address, deviceId: this.deviceId, reason: error instanceof Error ? error.message : "unknown" });
+      this.socket.close(code);
+    }
+  }
+
+  private onHandshakeMessage(data: Buffer, isBinary: boolean): void {
+    if (isBinary) throw new Error("binary frame during handshake");
+    if (!this.deviceId) {
+      const hello = parseHello(data);
+      if (!hello.ok) throw new Error(`bad hello: ${hello.error}`);
+      this.deviceId = hello.message.deviceId;
+      this.socket.send(JSON.stringify(this.handshake.onHello(hello.message)));
+      return;
+    }
+    const auth = parseAuth(data);
+    if (!auth.ok) throw new Error(`bad auth: ${auth.error}`);
+    // Unknown, pending, denied and revoked devices all give null and fail exactly like a bad signature.
+    this.channel = this.handshake.onAuth(auth.message, this.registry.activePublicKey(this.deviceId));
+    clearTimeout(this.handshakeTimer);
+    this.pingTimer = setInterval(() => this.ping(), PING_INTERVAL_MS);
+
+    this.fleet.attach(this.deviceId, this);
+    log("device.connected", { deviceId: this.deviceId, address: this.address });
+    this.sendFrame({ type: "session.ready", payload: { serverTime: Date.now() } });
+  }
+
+  private onEncryptedFrame(data: Buffer): void {
+    const plain = this.requireChannel().decrypt(data);
+    const parsed = parseDeviceMessage(plain);
+    if (!parsed.ok) throw new ChannelError(`bad frame: ${parsed.error}`);
+    if (parsed.message.seq !== ++this.receiveSeq) throw new ChannelError("out of sequence frame");
+    this.dispatch(this.deviceId!, parsed.message);
+  }
+
+  private dispatch(deviceId: string, message: DeviceMessage): void {
+    if (message.type === "capabilities.report") this.fleet.onCapabilities(deviceId, message.payload);
+    else if (message.type === "telemetry") this.fleet.onTelemetry(deviceId, message.payload);
+    else this.fleet.onCommandResult(deviceId, message.payload);
+  }
+
+  private sendFrame(frame: DeviceFrame): boolean {
+    if (!this.channel || this.socket.readyState !== this.socket.OPEN) return false;
+    const envelope = { v: LINK_VERSION, id: randomUUID(), ts: Date.now(), seq: ++this.sendSeq, ...frame };
+    this.socket.send(this.channel.encrypt(JSON.stringify(envelope)));
+    return true;
+  }
+
+  private ping(): void {
+    if (this.missedPongs >= MAX_MISSED_PONGS) return this.socket.close(CloseCode.PingTimeout);
+    this.missedPongs++;
+    this.socket.ping();
+  }
+
+  private requireChannel(): SecureChannel {
+    if (!this.channel) throw new Error("no channel");
+    return this.channel;
+  }
+
+  private onClose(): void {
+    clearTimeout(this.handshakeTimer);
+    clearInterval(this.pingTimer);
+    if (this.deviceId && this.channel) {
+      this.fleet.detach(this.deviceId, this);
+      log("device.disconnected", { deviceId: this.deviceId });
+    }
+  }
+}

@@ -1,0 +1,85 @@
+import type { ClientMessage, ServerMessage, SessionUser } from "@ctos/contract";
+import { parseCommandRequest } from "./commandRequest.js";
+import type { WebSocket, WebSocketServer } from "ws";
+import type { SessionService } from "../auth/session.js";
+import { HttpError } from "../auth/errors.js";
+import type { FleetService } from "../fleet/fleet.js";
+import { log } from "../log.js";
+
+const AUTH_TIMEOUT_MS = 10_000;
+const MAX_CONSOLE_MESSAGE_BYTES = 16 * 1024;
+
+function deviceIdOf(message: ServerMessage): string | null {
+  switch (message.type) {
+    case "device.status": return message.device.id;
+    case "telemetry": return message.sample.deviceId;
+    case "command.update": return message.command.deviceId;
+    default: return null;
+  }
+}
+
+/** Browser endpoint. The first message must be auth with a session token, commands need operator or admin. */
+export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService, fleet: FleetService): void {
+  wss.on("connection", (socket: WebSocket) => {
+    let user: SessionUser | null = null;
+    let subscribed = new Set<string>();
+    const send = (message: ServerMessage) => socket.readyState === socket.OPEN && socket.send(JSON.stringify(message));
+    const authTimer = setTimeout(() => socket.close(4401), AUTH_TIMEOUT_MS);
+
+    const unsubscribe = fleet.subscribe((message) => {
+      const deviceId = deviceIdOf(message);
+      if (user && deviceId && subscribed.has(deviceId)) send(message);
+    });
+
+    const handle = async (raw: Buffer) => {
+      if (raw.length > MAX_CONSOLE_MESSAGE_BYTES) return socket.close(1009);
+      let message: ClientMessage;
+      try {
+        message = JSON.parse(raw.toString()) as ClientMessage;
+      } catch {
+        return send({ type: "error", error: { code: "invalid_command", message: "Message is not valid JSON" } });
+      }
+
+      if (!user) {
+        // The token travels in the first message, not the URL, so it stays out of access logs.
+        const verified = message.type === "auth" ? await sessions.verify(message.token) : null;
+        if (!verified) {
+          send({ type: "error", error: { code: "unauthorized", message: "Send a valid auth message first" } });
+          return socket.close(4401);
+        }
+        user = verified;
+        clearTimeout(authTimer);
+        return send({ type: "auth.ok" });
+      }
+
+      if (message.type === "subscribe") {
+        subscribed = new Set(message.deviceIds);
+        for (const id of subscribed) {
+          const device = fleet.getDevice(id);
+          if (device) send({ type: "device.status", device });
+        }
+      } else if (message.type === "command") {
+        try {
+          if (user.role === "viewer") throw new HttpError(403, "forbidden", "Your role cannot send commands");
+          fleet.submit(message.deviceId, parseCommandRequest(message.command), user.username, message.requestId);
+        } catch (error) {
+          const known = error instanceof HttpError ? error : null;
+          if (!known) log("console.error", { error: String(error) });
+          send({ type: "error", requestId: message.requestId, error: { code: known?.code ?? "invalid_command", message: known?.message ?? "Command failed" } });
+        }
+      }
+    };
+
+    // Handled one at a time: auth is asynchronous and a subscribe sent right behind it must see the user.
+    let queue: Promise<unknown> = Promise.resolve();
+    socket.on("message", (raw: Buffer) => {
+      queue = queue.then(() => handle(raw)).catch((error) => log("console.error", { error: String(error) }));
+    });
+
+    socket.on("close", () => {
+      clearTimeout(authTimer);
+      unsubscribe();
+    });
+    socket.on("error", () => undefined);
+  });
+}

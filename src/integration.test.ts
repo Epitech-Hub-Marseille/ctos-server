@@ -1,0 +1,188 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { DeviceLinkClient, generateIdentity, type DeviceLinkOptions } from "@ctos/contract/link";
+import type { CommandRecord, ServerMessage, SessionUser } from "@ctos/contract";
+import WebSocket from "ws";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadConfig } from "./config.js";
+import { createRuntime } from "./server.js";
+
+const SECRET = "integration-secret-integration-secret";
+const actions = [
+  { name: "speak", label: "Speak", description: "Say it", mode: "order" as const, params: [{ name: "text", type: "string" as const, required: true, description: "text" }] },
+  { name: "drive", label: "Drive", description: "Drive", mode: "direct" as const, params: [{ name: "linear", type: "number" as const, required: true, description: "m/s", min: -1, max: 1 }] },
+];
+
+let base: string;
+let runtime: ReturnType<typeof createRuntime>;
+let tokens: Record<"viewer" | "operator" | "admin", string>;
+const stopClients: Array<() => void> = [];
+
+const api = async (path: string, token?: string, init: RequestInit = {}) =>
+  fetch(`${base}/api/v1${path}`, { ...init, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+
+async function waitFor<T>(check: () => T | undefined | false, timeoutMs = 5000): Promise<T> {
+  const start = Date.now();
+  for (;;) {
+    const value = check();
+    if (value) return value;
+    if (Date.now() - start > timeoutMs) throw new Error("timed out waiting for condition");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/** Enrolls a device, approves it as admin and connects it. Returns the live client and the device id. */
+async function connectDevice(onCommand: DeviceLinkOptions["onCommand"] = () => undefined) {
+  const identity = generateIdentity();
+  const enrolled = await (await api("/enroll", undefined, { method: "POST", body: JSON.stringify({ publicKey: identity.publicKey, model: "Buddy" }) })).json() as { deviceId: string };
+  await api(`/admin/enrollments/${enrolled.deviceId}/approve`, tokens.admin, { method: "POST", body: "{}" });
+  const states: string[] = [];
+  const client = new DeviceLinkClient({
+    url: `${base.replace("http", "ws")}/ws/device`,
+    deviceId: enrolled.deviceId,
+    devicePrivateKey: identity.privateKey,
+    serverPublicKey: runtime.identity.publicKey,
+    report: { protocol: "buddy.v1", model: "Buddy", actions },
+    onCommand,
+    onStateChange: (state) => states.push(state),
+  });
+  client.start();
+  stopClients.push(() => client.stop());
+  await waitFor(() => states.includes("ready"));
+  await waitFor(() => runtime.fleet.capabilities(enrolled.deviceId));
+  return { client, deviceId: enrolled.deviceId, identity };
+}
+
+beforeAll(async () => {
+  const config = loadConfig({ SESSION_SECRET: SECRET, DATA_DIR: mkdtempSync(join(tmpdir(), "ctos-it-")) });
+  runtime = createRuntime(config);
+  await new Promise<void>((resolve) => runtime.server.listen(0, resolve));
+  base = `http://127.0.0.1:${(runtime.server.address() as AddressInfo).port}`;
+  const issue = async (role: SessionUser["role"]) => (await runtime.sessions.issue({ username: role, displayName: role, role, provider: "ldap" })).token;
+  tokens = { viewer: await issue("viewer"), operator: await issue("operator"), admin: await issue("admin") };
+});
+
+afterAll(() => {
+  stopClients.forEach((stop) => stop());
+  runtime.server.closeAllConnections();
+  runtime.server.close();
+});
+
+describe("REST authorization", () => {
+  it("refuses_requests_without_a_session", async () => {
+    expect((await api("/devices")).status).toBe(401);
+  });
+  it("lets_a_viewer_read_but_not_command", async () => {
+    const { deviceId } = await connectDevice();
+    expect((await api("/devices", tokens.viewer)).status).toBe(200);
+    const response = await api(`/devices/${deviceId}/commands`, tokens.viewer, { method: "POST", body: JSON.stringify({ action: "speak", params: { text: "hi" } }) });
+    expect(response.status).toBe(403);
+  });
+  it("keeps_enrollment_decisions_for_admins", async () => {
+    expect((await api("/admin/enrollments", tokens.operator)).status).toBe(403);
+    expect((await api("/admin/enrollments", tokens.admin)).status).toBe(200);
+  });
+});
+
+describe("encrypted device link", () => {
+  it("runs_an_order_from_the_console_to_the_device_and_back", async () => {
+    const received: string[] = [];
+    const { deviceId } = await connectDevice(async (command) => { received.push(command.action); return { status: "succeeded" }; });
+
+    const response = await api(`/devices/${deviceId}/commands`, tokens.operator, { method: "POST", body: JSON.stringify({ action: "speak", params: { text: "hello" } }) });
+    expect(response.status).toBe(202);
+    const record = (await response.json()) as CommandRecord;
+
+    await waitFor(() => runtime.fleet.commandsFor(deviceId).find((c) => c.id === record.id)?.status === "succeeded");
+    expect(received).toEqual(["speak"]);
+  });
+
+  it("does_not_record_direct_commands", async () => {
+    const { deviceId } = await connectDevice();
+    const response = await api(`/devices/${deviceId}/commands`, tokens.operator, { method: "POST", body: JSON.stringify({ action: "drive", params: { linear: 0.5 } }) });
+    expect(response.status).toBe(202);
+    expect(runtime.fleet.commandsFor(deviceId)).toHaveLength(0);
+  });
+
+  it("rejects_a_command_outside_the_advertised_ranges", async () => {
+    const { deviceId } = await connectDevice();
+    const response = await api(`/devices/${deviceId}/commands`, tokens.operator, { method: "POST", body: JSON.stringify({ action: "drive", params: { linear: 9 } }) });
+    expect(response.status).toBe(400);
+  });
+
+  it("refuses_a_device_that_was_never_approved", async () => {
+    const identity = generateIdentity();
+    const enrolled = await (await api("/enroll", undefined, { method: "POST", body: JSON.stringify({ publicKey: identity.publicKey, model: "Buddy" }) })).json() as { deviceId: string };
+    const states: string[] = [];
+    const client = new DeviceLinkClient({
+      url: `${base.replace("http", "ws")}/ws/device`, deviceId: enrolled.deviceId, devicePrivateKey: identity.privateKey,
+      serverPublicKey: runtime.identity.publicKey, report: { protocol: "x", model: "x", actions: [] }, onCommand: () => undefined,
+      onStateChange: (state, detail) => states.push(`${state}:${detail ?? ""}`),
+    });
+    client.start();
+    stopClients.push(() => client.stop());
+    await waitFor(() => states.find((s) => s.includes("4401")));
+    expect(states.some((s) => s.startsWith("ready"))).toBe(false);
+  });
+
+  it("refuses_a_device_pinned_to_the_wrong_server_key", async () => {
+    const identity = generateIdentity();
+    const states: string[] = [];
+    const client = new DeviceLinkClient({
+      url: `${base.replace("http", "ws")}/ws/device`, deviceId: "dev-unknown", devicePrivateKey: identity.privateKey,
+      serverPublicKey: generateIdentity().publicKey, report: { protocol: "x", model: "x", actions: [] }, onCommand: () => undefined,
+      onStateChange: (state, detail) => states.push(`${state}:${detail ?? ""}`),
+    });
+    client.start();
+    stopClients.push(() => client.stop());
+    await waitFor(() => states.find((s) => s.includes("Server signature invalid")));
+  });
+
+  it("closes_the_connection_when_a_device_is_revoked", async () => {
+    const { deviceId } = await connectDevice();
+    await api(`/admin/devices/${deviceId}/revoke`, tokens.admin, { method: "POST", body: "{}" });
+    await waitFor(() => runtime.fleet.getDevice(deviceId) === null);
+  });
+
+  it("fails_an_open_order_when_the_device_disconnects", async () => {
+    const { deviceId } = await connectDevice(() => new Promise(() => undefined));
+    const record = runtime.fleet.submit(deviceId, { action: "speak", params: { text: "x" } }, "test");
+    stopClients.pop()?.();
+    await waitFor(() => runtime.fleet.commandsFor(deviceId).find((c) => c.id === record.id)?.status === "failed");
+  });
+});
+
+describe("console WebSocket", () => {
+  const open = async (token: string) => {
+    const socket = new WebSocket(`${base.replace("http", "ws")}/ws/v1`);
+    const messages: ServerMessage[] = [];
+    socket.on("message", (data) => messages.push(JSON.parse(data.toString()) as ServerMessage));
+    await new Promise((resolve) => socket.once("open", resolve));
+    socket.send(JSON.stringify({ type: "auth", token }));
+    return { socket, messages };
+  };
+
+  it("streams_telemetry_after_an_immediate_auth_and_subscribe", async () => {
+    const { deviceId, client } = await connectDevice();
+    const { socket, messages } = await open(tokens.viewer);
+    socket.send(JSON.stringify({ type: "subscribe", deviceIds: [deviceId] }));
+    await waitFor(() => { client.sendTelemetry(55, { signalDbm: -50 }); return messages.some((m) => m.type === "telemetry"); });
+    socket.close();
+  });
+
+  it("refuses_a_bad_token", async () => {
+    const { socket, messages } = await open("garbage");
+    await waitFor(() => messages.some((m) => m.type === "error"));
+    socket.close();
+  });
+
+  it("stops_a_viewer_from_sending_commands", async () => {
+    const { deviceId } = await connectDevice();
+    const { socket, messages } = await open(tokens.viewer);
+    socket.send(JSON.stringify({ type: "command", requestId: "r1", deviceId, command: { action: "speak", params: { text: "x" } } }));
+    await waitFor(() => messages.find((m) => m.type === "error" && m.error.code === "forbidden"));
+    socket.close();
+  });
+});
