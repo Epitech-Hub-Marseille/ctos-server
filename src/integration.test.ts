@@ -124,6 +124,7 @@ describe("encrypted device link", () => {
     client.start();
     stopClients.push(() => client.stop());
     await waitFor(() => states.find((s) => s.includes("4401")));
+    client.stop(); // a rejected device retries with backoff, which would eat into the handshake rate limit of later tests
     expect(states.some((s) => s.startsWith("ready"))).toBe(false);
   });
 
@@ -138,6 +139,7 @@ describe("encrypted device link", () => {
     client.start();
     stopClients.push(() => client.stop());
     await waitFor(() => states.find((s) => s.includes("Server signature invalid")));
+    client.stop();
   });
 
   it("closes_the_connection_when_a_device_is_revoked", async () => {
@@ -183,6 +185,93 @@ describe("console WebSocket", () => {
     const { socket, messages } = await open(tokens.viewer);
     socket.send(JSON.stringify({ type: "command", requestId: "r1", deviceId, command: { action: "speak", params: { text: "x" } } }));
     await waitFor(() => messages.find((m) => m.type === "error" && m.error.code === "forbidden"));
+    socket.close();
+  });
+});
+
+describe("video", () => {
+  const frame = "/9j/" + "A".repeat(100); // looks like a JPEG to the server: base64 of FF D8 FF ...
+
+  async function connectCamera() {
+    const identity = generateIdentity();
+    const enrolled = (await (await api("/enroll", undefined, { method: "POST", body: JSON.stringify({ publicKey: identity.publicKey, model: "Buddy" }) })).json()) as { deviceId: string };
+    await api(`/admin/enrollments/${enrolled.deviceId}/approve`, tokens.admin, { method: "POST", body: "{}" });
+    const requests: Array<{ streaming: boolean; fps: number }> = [];
+    const states: string[] = [];
+    const client = new DeviceLinkClient({
+      url: `${base.replace("http", "ws")}/api/ws/device`, deviceId: enrolled.deviceId, devicePrivateKey: identity.privateKey,
+      serverPublicKey: runtime.identity.publicKey,
+      report: { protocol: "buddy.v1", model: "Buddy", actions, video: { codec: "jpeg", width: 160, height: 120, maxFps: 10 } },
+      onCommand: () => undefined, onVideo: (request) => requests.push(request), onStateChange: (state) => states.push(state),
+    });
+    client.start();
+    stopClients.push(() => client.stop());
+    await waitFor(() => states.includes("ready"));
+    await waitFor(() => runtime.fleet.capabilities(enrolled.deviceId));
+    return { client, deviceId: enrolled.deviceId, requests };
+  }
+
+  const open = async (token: string) => {
+    const socket = new WebSocket(`${base.replace("http", "ws")}/api/ws/v1`);
+    const messages: ServerMessage[] = [];
+    socket.on("message", (data) => messages.push(JSON.parse(data.toString()) as ServerMessage));
+    await new Promise((resolve) => socket.once("open", resolve));
+    socket.send(JSON.stringify({ type: "auth", token }));
+    return { socket, messages };
+  };
+
+  it("starts_the_camera_for_the_first_watcher_and_stops_it_after_the_last", async () => {
+    const { client, deviceId, requests } = await connectCamera();
+    const first = await open(tokens.operator);
+    const second = await open(tokens.admin);
+    first.socket.send(JSON.stringify({ type: "video.watch", deviceId }));
+    second.socket.send(JSON.stringify({ type: "video.watch", deviceId }));
+    await waitFor(() => requests.length === 1);
+    expect(requests[0]).toEqual({ streaming: true, fps: 10 });
+
+    await waitFor(() => { client.sendVideoFrame(Buffer.from(frame, "base64")); return first.messages.some((m) => m.type === "video.frame"); });
+    first.socket.close();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(requests).toHaveLength(1); // one watcher left, camera stays on
+    second.socket.close();
+    await waitFor(() => requests.length === 2 && !requests[1]!.streaming);
+  });
+
+  it("does_not_send_frames_to_a_console_that_did_not_ask", async () => {
+    const { client, deviceId } = await connectCamera();
+    const watcher = await open(tokens.operator);
+    const bystander = await open(tokens.admin);
+    watcher.socket.send(JSON.stringify({ type: "video.watch", deviceId }));
+    bystander.socket.send(JSON.stringify({ type: "subscribe", deviceIds: [deviceId] }));
+    await waitFor(() => { client.sendVideoFrame(Buffer.from(frame, "base64")); return watcher.messages.some((m) => m.type === "video.frame"); });
+    expect(bystander.messages.some((m) => m.type === "video.frame")).toBe(false);
+    watcher.socket.close(); bystander.socket.close();
+  });
+
+  it("refuses_video_to_a_viewer", async () => {
+    const { deviceId } = await connectCamera();
+    const { socket, messages } = await open(tokens.viewer);
+    socket.send(JSON.stringify({ type: "video.watch", deviceId }));
+    await waitFor(() => messages.find((m) => m.type === "error" && m.error.code === "forbidden"));
+    socket.close();
+  });
+
+  it("refuses_video_from_a_device_without_a_camera", async () => {
+    const { deviceId } = await connectDevice();
+    const { socket, messages } = await open(tokens.operator);
+    socket.send(JSON.stringify({ type: "video.watch", deviceId }));
+    await waitFor(() => messages.find((m) => m.type === "error" && /no camera/.test(m.error.message)));
+    socket.close();
+  });
+
+  it("drops_a_frame_that_is_not_a_jpeg", async () => {
+    const { client, deviceId } = await connectCamera();
+    const { socket, messages } = await open(tokens.operator);
+    socket.send(JSON.stringify({ type: "video.watch", deviceId }));
+    await waitFor(() => runtime.fleet.getDevice(deviceId));
+    // "PHN2Zz4=" is base64 for "<svg>", which a browser must never be told is a JPEG.
+    for (let i = 0; i < 5; i++) { client.sendVideoFrame(Buffer.from("<svg>")); await new Promise((r) => setTimeout(r, 120)); }
+    expect(messages.some((m) => m.type === "video.frame")).toBe(false);
     socket.close();
   });
 });

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { WebSocket, WebSocketServer } from "ws";
 import {
   ChannelError, CloseCode, HANDSHAKE_TIMEOUT_MS, LINK_VERSION, MAX_FRAME_BYTES, MAX_MISSED_PONGS, PING_INTERVAL_MS,
-  ServerHandshake, parseAuth, parseDeviceMessage, parseHello, type DeviceMessage, type SecureChannel, type ServerMessage,
+  ServerHandshake, parseAuth, parseDeviceMessage, parseHello, type DeviceMessage, type SecureChannel,
 } from "@ctos/contract/link";
 import { log } from "../log.js";
 import type { FleetService, DeviceConnection } from "./fleet.js";
@@ -23,7 +23,7 @@ export function clientAddress(request: IncomingMessage, trustProxyHops: number):
   return forwarded[forwarded.length - trustProxyHops] ?? direct;
 }
 
-type DeviceFrame = Extract<ServerMessage, never> | { type: "session.ready" | "command"; payload: unknown };
+type DeviceFrame = { type: "session.ready" | "command" | "video.start" | "video.stop"; payload: unknown };
 
 interface GatewayOptions {
   wss: WebSocketServer;
@@ -79,6 +79,12 @@ class DeviceSession implements DeviceConnection {
     return this.sendFrame({ type: "command", payload });
   }
 
+  setVideo(streaming: boolean, fps: number): boolean {
+    return streaming
+      ? this.sendFrame({ type: "video.start", payload: { fps } })
+      : this.sendFrame({ type: "video.stop", payload: {} });
+  }
+
   close(code: number): void {
     this.socket.close(code);
   }
@@ -128,6 +134,7 @@ class DeviceSession implements DeviceConnection {
   private dispatch(deviceId: string, message: DeviceMessage): void {
     if (message.type === "capabilities.report") this.fleet.onCapabilities(deviceId, message.payload);
     else if (message.type === "telemetry") this.fleet.onTelemetry(deviceId, message.payload);
+    else if (message.type === "video.frame") this.fleet.onVideoFrame(deviceId, message.payload.data);
     else this.fleet.onCommandResult(deviceId, message.payload);
   }
 

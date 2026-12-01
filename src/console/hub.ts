@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ClientMessage, ServerMessage, SessionUser } from "@ctos/contract";
 import { parseCommandRequest } from "./commandRequest.js";
 import type { WebSocket, WebSocketServer } from "ws";
@@ -8,12 +9,15 @@ import { log } from "../log.js";
 
 const AUTH_TIMEOUT_MS = 10_000;
 const MAX_CONSOLE_MESSAGE_BYTES = 16 * 1024;
+/** A browser that has this much unsent video buffered is too slow: its frames are dropped, not queued. */
+const MAX_BUFFERED_VIDEO_BYTES = 256 * 1024;
 
 function deviceIdOf(message: ServerMessage): string | null {
   switch (message.type) {
     case "device.status": return message.device.id;
     case "telemetry": return message.sample.deviceId;
     case "command.update": return message.command.deviceId;
+    case "video.frame": return message.deviceId;
     default: return null;
   }
 }
@@ -23,12 +27,19 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
   wss.on("connection", (socket: WebSocket) => {
     let user: SessionUser | null = null;
     let subscribed = new Set<string>();
+    const watcherId = randomUUID();
+    const watching = new Set<string>();
     const send = (message: ServerMessage) => socket.readyState === socket.OPEN && socket.send(JSON.stringify(message));
     const authTimer = setTimeout(() => socket.close(4401), AUTH_TIMEOUT_MS);
 
     const unsubscribe = fleet.subscribe((message) => {
       const deviceId = deviceIdOf(message);
-      if (user && deviceId && subscribed.has(deviceId)) send(message);
+      if (!user || !deviceId) return;
+      if (message.type === "video.frame") {
+        if (watching.has(deviceId) && socket.bufferedAmount < MAX_BUFFERED_VIDEO_BYTES) send(message);
+        return;
+      }
+      if (subscribed.has(deviceId)) send(message);
     });
 
     const handle = async (raw: Buffer) => {
@@ -58,6 +69,20 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
           const device = fleet.getDevice(id);
           if (device) send({ type: "device.status", device });
         }
+      } else if (message.type === "video.watch" || message.type === "video.unwatch") {
+        try {
+          if (message.type === "video.unwatch") {
+            watching.delete(message.deviceId);
+            return fleet.unwatchVideo(message.deviceId, watcherId);
+          }
+          // Camera feeds are more sensitive than telemetry, so viewers do not get them.
+          if (user.role === "viewer") throw new HttpError(403, "forbidden", "Your role cannot watch video");
+          fleet.watchVideo(message.deviceId, watcherId, user.username);
+          watching.add(message.deviceId);
+        } catch (error) {
+          const known = error instanceof HttpError ? error : null;
+          send({ type: "error", error: { code: known?.code ?? "invalid_command", message: known?.message ?? "Cannot start video" } });
+        }
       } else if (message.type === "command") {
         try {
           if (user.role === "viewer") throw new HttpError(403, "forbidden", "Your role cannot send commands");
@@ -79,6 +104,7 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
     socket.on("close", () => {
       clearTimeout(authTimer);
       unsubscribe();
+      fleet.dropWatcher(watcherId);
     });
     socket.on("error", () => undefined);
   });

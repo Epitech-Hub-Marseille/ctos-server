@@ -16,11 +16,17 @@ import type { DeviceRegistry } from "./registry.js";
 const LOW_BATTERY_PERCENT = 20;
 const MAX_COMMANDS_PER_DEVICE = 50;
 const DEFAULT_ORDER_TIMEOUT_MS = 30_000;
+const DEFAULT_VIDEO_FPS = 10;
+/** Frames arriving faster than the agreed rate (plus a little slack for jitter) are dropped. */
+const VIDEO_RATE_SLACK = 0.8;
+const JPEG_BASE64_PREFIX = "/9j/"; // base64 of the JPEG signature FF D8 FF
 const REPLACED_CLOSE_CODE = 4409;
 const REVOKED_CLOSE_CODE = 4403;
 
 /** What the fleet needs from a connected device, so it does not depend on WebSocket details. */
 export interface DeviceConnection {
+  /** Asks the device to start or stop sending video.frame. */
+  setVideo(streaming: boolean, fps: number): boolean;
   sendCommand(payload: { commandId: string; action: string; params: CommandRequest["params"]; direct: boolean }): boolean;
   close(code: number): void;
 }
@@ -43,6 +49,8 @@ export class FleetService {
   private readonly commands = new Map<string, CommandRecord[]>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly listeners = new Set<Listener>();
+  private readonly watchers = new Map<string, Set<string>>();
+  private readonly lastFrameAt = new Map<string, number>();
 
   constructor(
     private readonly registry: DeviceRegistry,
@@ -65,7 +73,7 @@ export class FleetService {
   capabilities(deviceId: string): Capabilities | null {
     const record = this.registry.get(deviceId);
     if (!record || record.status !== "active" || !record.actions) return null;
-    return { deviceId, protocol: record.protocol ?? "unknown", actions: record.actions };
+    return { deviceId, protocol: record.protocol ?? "unknown", actions: record.actions, video: record.video };
   }
 
   commandsFor(deviceId: string): CommandRecord[] {
@@ -77,6 +85,8 @@ export class FleetService {
     const previous = this.live.get(deviceId);
     this.live.set(deviceId, { connection, batteryPercent: previous?.batteryPercent ?? 0, lastSeen: new Date().toISOString() });
     if (previous) previous.connection.close(REPLACED_CLOSE_CODE);
+    // Someone was already watching before the device (re)connected: resume the stream.
+    if (this.watchers.get(deviceId)?.size) connection.setVideo(true, this.videoFps(deviceId));
     this.publishStatus(deviceId);
   }
 
@@ -93,8 +103,54 @@ export class FleetService {
   }
 
   onCapabilities(deviceId: string, report: Payload<"capabilities.report">): void {
-    this.registry.saveCapabilities(deviceId, report.protocol, report.actions);
+    this.registry.saveCapabilities(deviceId, report.protocol, report.actions, report.video);
     this.publishStatus(deviceId);
+    if (this.watchers.get(deviceId)?.size) this.live.get(deviceId)?.connection.setVideo(true, this.videoFps(deviceId));
+  }
+
+  /** The first watcher turns the camera on. Throws HttpError when the device cannot stream. */
+  watchVideo(deviceId: string, watcherId: string, actor: string): void {
+    const live = this.live.get(deviceId);
+    if (!this.getDevice(deviceId)) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
+    if (!live) throw new HttpError(409, "device_offline", `Device "${deviceId}" is offline`);
+    if (!this.capabilities(deviceId)?.video) throw new HttpError(400, "invalid_command", "This device has no camera");
+
+    const set = this.watchers.get(deviceId) ?? new Set<string>();
+    const wasIdle = set.size === 0;
+    set.add(watcherId);
+    this.watchers.set(deviceId, set);
+    log("video.watch", { actor, deviceId });
+    if (wasIdle) live.connection.setVideo(true, this.videoFps(deviceId));
+  }
+
+  /** The last watcher leaving turns the camera off. */
+  unwatchVideo(deviceId: string, watcherId: string): void {
+    const set = this.watchers.get(deviceId);
+    if (!set?.delete(watcherId)) return;
+    if (set.size > 0) return;
+    this.watchers.delete(deviceId);
+    this.lastFrameAt.delete(deviceId);
+    this.live.get(deviceId)?.connection.setVideo(false, 0);
+  }
+
+  /** For a console socket that closed: it can no longer ask to stop. */
+  dropWatcher(watcherId: string): void {
+    for (const deviceId of [...this.watchers.keys()]) this.unwatchVideo(deviceId, watcherId);
+  }
+
+  onVideoFrame(deviceId: string, data: string): void {
+    if (!this.watchers.get(deviceId)?.size) return; // nobody asked, a late frame after video.stop
+    // The browser shows this as image/jpeg. Refuse anything else a misbehaving device might send.
+    if (!data.startsWith(JPEG_BASE64_PREFIX)) return;
+    const now = Date.now();
+    const minGapMs = (1000 / this.videoFps(deviceId)) * VIDEO_RATE_SLACK;
+    if (now - (this.lastFrameAt.get(deviceId) ?? 0) < minGapMs) return;
+    this.lastFrameAt.set(deviceId, now);
+    this.publish({ type: "video.frame", deviceId, at: new Date(now).toISOString(), data });
+  }
+
+  private videoFps(deviceId: string): number {
+    return Math.min(DEFAULT_VIDEO_FPS, this.capabilities(deviceId)?.video?.maxFps ?? DEFAULT_VIDEO_FPS);
   }
 
   onTelemetry(deviceId: string, telemetry: Payload<"telemetry">): void {

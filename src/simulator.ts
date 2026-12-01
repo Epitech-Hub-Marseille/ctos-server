@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DeviceLinkClient, fingerprint, formatFingerprint, generateIdentity, type Identity } from "@ctos/contract/link";
 import type { ActionSpec } from "@ctos/contract";
+import jpeg from "jpeg-js";
 
 const SERVER_URL = (process.env.SERVER_URL ?? "http://localhost:8080").replace(/\/$/, "");
 const IDENTITY_DIR = process.env.IDENTITY_DIR ?? "./data/simulator";
@@ -44,9 +45,30 @@ const roverActions: ActionSpec[] = [
 ];
 
 const SIMULATED = [
-  { key: "buddy-sim", name: "Buddy Lobby", model: "Buddy", protocol: "buddy.v1", actions: buddyActions, battery: 82 },
-  { key: "rover-sim", name: "Rover Yard", model: "Generic rover", protocol: "direct", actions: roverActions, battery: 64 },
+  { key: "buddy-sim", name: "Buddy Lobby", model: "Buddy", protocol: "buddy.v1", actions: buddyActions, battery: 82, hasCamera: true },
+  { key: "rover-sim", name: "Rover Yard", model: "Generic rover", protocol: "direct", actions: roverActions, battery: 64, hasCamera: false },
 ];
+
+const VIDEO = { codec: "jpeg" as const, width: 160, height: 120, maxFps: 10 };
+const JPEG_QUALITY = 50;
+
+/** A moving square on a gradient, so the stream is visibly alive. Pure JS encoder, no native dependency. */
+function renderFrame(tick: number): Buffer {
+  const { width, height } = VIDEO;
+  const pixels = Buffer.alloc(width * height * 4);
+  const squareX = (tick * 4) % (width - 24);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const inSquare = x >= squareX && x < squareX + 24 && y >= 48 && y < 72;
+      const offset = (y * width + x) * 4;
+      pixels[offset] = inSquare ? 127 : 30 + (x * 40) / width;
+      pixels[offset + 1] = inSquare ? 155 : 30 + (y * 40) / height;
+      pixels[offset + 2] = inSquare ? 255 : 60;
+      pixels[offset + 3] = 255;
+    }
+  }
+  return jpeg.encode({ data: pixels, width, height }, JPEG_QUALITY).data;
+}
 
 function serverPublicKey(): string {
   if (process.env.SERVER_PUBLIC_KEY) return process.env.SERVER_PUBLIC_KEY.trim();
@@ -95,12 +117,19 @@ async function run(device: (typeof SIMULATED)[number], serverKey: string): Promi
   const deviceId = await enroll(stored, save, device.model, device.name);
 
   let battery = device.battery;
+  let videoTimer: NodeJS.Timeout | undefined;
+  let tick = 0;
   const client: DeviceLinkClient = new DeviceLinkClient({
     url: `${SERVER_URL.replace(/^http/, "ws")}/api/ws/device`,
     deviceId,
     devicePrivateKey: stored.privateKey,
     serverPublicKey: serverKey,
-    report: { protocol: device.protocol, model: device.model, actions: device.actions },
+    report: { protocol: device.protocol, model: device.model, actions: device.actions, ...(device.hasCamera ? { video: VIDEO } : {}) },
+    onVideo: ({ streaming, fps }) => {
+      clearInterval(videoTimer);
+      console.log(`[${device.name}] camera ${streaming ? `on at ${fps} fps` : "off"}`);
+      if (streaming) videoTimer = setInterval(() => client.sendVideoFrame(renderFrame(tick++)), 1000 / fps);
+    },
     onStateChange: (state, detail) => console.log(`[${device.name}] ${state}${detail ? ` (${detail})` : ""}`),
     onCommand: async (command) => {
       if (command.direct) return;

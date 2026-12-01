@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fingerprint, loadPublicKey } from "@ctos/contract/link";
-import type { ActionSpec, EnrollmentRequest, EnrollmentStatus } from "@ctos/contract";
+import type { ActionSpec, EnrollmentRequest, EnrollmentStatus, VideoSpec } from "@ctos/contract";
 import { HttpError } from "../auth/errors.js";
 
 const MAX_PENDING_REQUESTS = 50;
@@ -21,6 +21,7 @@ export interface DeviceRecord {
   /** Last capabilities the device reported, kept so the console can show them while it is offline. */
   protocol?: string;
   actions?: ActionSpec[];
+  video?: VideoSpec;
 }
 
 /**
@@ -114,11 +115,12 @@ export class DeviceRegistry {
     return record;
   }
 
-  saveCapabilities(deviceId: string, protocol: string, actions: ActionSpec[]): void {
+  saveCapabilities(deviceId: string, protocol: string, actions: ActionSpec[], video?: VideoSpec): void {
     const record = this.get(deviceId);
     if (!record) return;
     record.protocol = protocol;
     record.actions = actions;
+    record.video = video;
     this.save();
   }
 
