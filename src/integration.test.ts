@@ -56,7 +56,7 @@ async function connectDevice(onCommand: DeviceLinkOptions["onCommand"] = () => u
 }
 
 beforeAll(async () => {
-  const config = loadConfig({ SESSION_SECRET: SECRET, DATA_DIR: mkdtempSync(join(tmpdir(), "ctos-it-")) });
+  const config = loadConfig({ SESSION_SECRET: SECRET, ENROLL_REQUESTS_PER_MINUTE: "1000", DATA_DIR: mkdtempSync(join(tmpdir(), "ctos-it-")) });
   runtime = createRuntime(config);
   await new Promise<void>((resolve) => runtime.server.listen(0, resolve));
   base = `http://127.0.0.1:${(runtime.server.address() as AddressInfo).port}`;
@@ -273,5 +273,21 @@ describe("video", () => {
     for (let i = 0; i < 5; i++) { client.sendVideoFrame(Buffer.from("<svg>")); await new Promise((r) => setTimeout(r, 120)); }
     expect(messages.some((m) => m.type === "video.frame")).toBe(false);
     socket.close();
+  });
+});
+
+describe("rate limits", () => {
+  it("answers_429_when_one_address_enrolls_too_often", async () => {
+    const limited = createRuntime(loadConfig({ SESSION_SECRET: SECRET, ENROLL_REQUESTS_PER_MINUTE: "2", DATA_DIR: mkdtempSync(join(tmpdir(), "ctos-rl-")) }));
+    await new Promise<void>((resolve) => limited.server.listen(0, resolve));
+    const url = `http://127.0.0.1:${(limited.server.address() as AddressInfo).port}/api/v1/enroll`;
+    const statuses: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ publicKey: generateIdentity().publicKey, model: "Buddy" }) });
+      statuses.push(response.status);
+    }
+    limited.server.closeAllConnections();
+    limited.server.close();
+    expect(statuses).toEqual([202, 202, 429]);
   });
 });

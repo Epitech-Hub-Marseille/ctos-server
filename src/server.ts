@@ -34,6 +34,8 @@ export function createRuntime(config: Config) {
     publicUrl: config.publicUrl,
     corsOrigin: config.corsOrigin,
     trustProxyHops: config.trustProxyHops,
+    loginAttemptsPerMinute: config.loginAttemptsPerMinute,
+    enrollRequestsPerMinute: config.enrollRequestsPerMinute,
   });
 
   const server = createServer(app);

@@ -26,11 +26,11 @@ export interface AppDependencies {
   publicUrl: string;
   corsOrigin?: string;
   trustProxyHops: number;
+  loginAttemptsPerMinute: number;
+  enrollRequestsPerMinute: number;
 }
 
 const ROLE_RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
-const LOGIN_ATTEMPTS_PER_MINUTE = 10;
-const ENROLL_REQUESTS_PER_MINUTE = 10;
 
 const asyncHandler = (handler: (req: Request, res: Response) => Promise<void> | void): RequestHandler =>
   (req, res, next) => Promise.resolve(handler(req, res)).catch(next);
@@ -102,7 +102,7 @@ export function createApp(deps: AppDependencies) {
     ldap: deps.ldap ? (username, password) => deps.ldap!.authenticator.authenticate(username, password) : undefined,
   };
 
-  api.post("/auth/:provider/login", limiter(LOGIN_ATTEMPTS_PER_MINUTE), asyncHandler(async (req, res) => {
+  api.post("/auth/:provider/login", limiter(deps.loginAttemptsPerMinute), asyncHandler(async (req, res) => {
     const provider = String(req.params.provider);
     const authenticate = passwordProviders[provider];
     if (!authenticate) throw new HttpError(503, "auth_unavailable", "This sign-in method is not configured");
@@ -145,7 +145,7 @@ export function createApp(deps: AppDependencies) {
     res.redirect(loginUrl.toString());
   }));
 
-  api.post("/auth/exchange", limiter(LOGIN_ATTEMPTS_PER_MINUTE), (req, res) => {
+  api.post("/auth/exchange", limiter(deps.loginAttemptsPerMinute), (req, res) => {
     const { ticket } = z.object({ ticket: z.string() }).parse(req.body);
     const login = tickets.redeem(ticket);
     if (!login) throw new HttpError(401, "unauthorized", "The sign-in link expired, start again");
@@ -155,7 +155,7 @@ export function createApp(deps: AppDependencies) {
   api.get("/auth/me", guard("viewer"), (_req, res) => void res.json(user(res)));
 
   // Device enrollment, called by the devices themselves
-  api.post("/enroll", limiter(ENROLL_REQUESTS_PER_MINUTE), (req, res) => {
+  api.post("/enroll", limiter(deps.enrollRequestsPerMinute), (req, res) => {
     const body = z.object({ publicKey: z.string().max(400), model: z.string().min(1), name: z.string().optional() }).parse(req.body);
     const record = deps.registry.requestEnrollment(body.publicKey, body.model, body.name);
     res.status(202).json(deps.registry.toEnrollment(record));

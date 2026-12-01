@@ -16,6 +16,9 @@ const schema = z.object({
   SESSION_TTL_HOURS: z.coerce.number().positive().default(8),
   /** Number of reverse proxies in front of the server. 0 means connect directly, never trust forwarded headers. */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
+  /** Per address, per minute. Sign-in attempts and device enrollment requests. */
+  LOGIN_ATTEMPTS_PER_MINUTE: z.coerce.number().int().positive().default(10),
+  ENROLL_REQUESTS_PER_MINUTE: z.coerce.number().int().positive().default(10),
   /** Set only when the console is served from another origin than the API. */
   CORS_ORIGIN: z.string().optional(),
   /** Built-in accounts, "name:role:password" separated by commas. */
@@ -116,6 +119,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     sessionTtlHours: raw.SESSION_TTL_HOURS,
     corsOrigin: raw.CORS_ORIGIN,
     trustProxyHops: raw.TRUST_PROXY_HOPS,
+    loginAttemptsPerMinute: raw.LOGIN_ATTEMPTS_PER_MINUTE,
+    enrollRequestsPerMinute: raw.ENROLL_REQUESTS_PER_MINUTE,
     localUsers: raw.LOCAL_USERS,
     ldap,
     ldapGroups: { admin: raw.LDAP_ADMIN_GROUPS, operator: raw.LDAP_OPERATOR_GROUPS, viewer: raw.LDAP_VIEWER_GROUPS } satisfies RoleGroups,
