@@ -1,6 +1,7 @@
 import type { SessionUser } from "@ctos/contract";
 import { Client } from "ldapts";
 import type { LdapConfig, RoleGroups } from "../config.js";
+import { log } from "../log.js";
 import { HttpError } from "./errors.js";
 import { roleForGroups } from "./roles.js";
 
@@ -32,7 +33,8 @@ export class LdapAuthenticator {
         url: config.url,
         timeout: LDAP_TIMEOUT_MS,
         connectTimeout: LDAP_TIMEOUT_MS,
-        tlsOptions: { rejectUnauthorized: config.rejectUnauthorized },
+        // TLS options on a plain ldap:// URL make the client attempt TLS and the connection drops.
+        ...(config.url.startsWith("ldaps://") ? { tlsOptions: { rejectUnauthorized: config.rejectUnauthorized } } : {}),
       }),
   ) {}
 
@@ -98,7 +100,8 @@ export class LdapAuthenticator {
       return await work(client);
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      // Directory down, bad service account, bad base DN. The user cannot fix it, the log will say why.
+      // Directory down, bad service account, bad base DN. The user cannot fix it, so the cause goes to the log only.
+      log("ldap.error", { url: this.config.url, bindDn: this.config.bindDn, cause: error instanceof Error ? error.message : String(error) });
       throw new HttpError(503, "auth_unavailable", "The directory is unavailable, try again later or contact an administrator");
     } finally {
       await client.unbind().catch(() => undefined);

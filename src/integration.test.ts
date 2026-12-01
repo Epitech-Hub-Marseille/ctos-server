@@ -40,7 +40,7 @@ async function connectDevice(onCommand: DeviceLinkOptions["onCommand"] = () => u
   await api(`/admin/enrollments/${enrolled.deviceId}/approve`, tokens.admin, { method: "POST", body: "{}" });
   const states: string[] = [];
   const client = new DeviceLinkClient({
-    url: `${base.replace("http", "ws")}/ws/device`,
+    url: `${base.replace("http", "ws")}/api/ws/device`,
     deviceId: enrolled.deviceId,
     devicePrivateKey: identity.privateKey,
     serverPublicKey: runtime.identity.publicKey,
@@ -117,7 +117,7 @@ describe("encrypted device link", () => {
     const enrolled = await (await api("/enroll", undefined, { method: "POST", body: JSON.stringify({ publicKey: identity.publicKey, model: "Buddy" }) })).json() as { deviceId: string };
     const states: string[] = [];
     const client = new DeviceLinkClient({
-      url: `${base.replace("http", "ws")}/ws/device`, deviceId: enrolled.deviceId, devicePrivateKey: identity.privateKey,
+      url: `${base.replace("http", "ws")}/api/ws/device`, deviceId: enrolled.deviceId, devicePrivateKey: identity.privateKey,
       serverPublicKey: runtime.identity.publicKey, report: { protocol: "x", model: "x", actions: [] }, onCommand: () => undefined,
       onStateChange: (state, detail) => states.push(`${state}:${detail ?? ""}`),
     });
@@ -131,7 +131,7 @@ describe("encrypted device link", () => {
     const identity = generateIdentity();
     const states: string[] = [];
     const client = new DeviceLinkClient({
-      url: `${base.replace("http", "ws")}/ws/device`, deviceId: "dev-unknown", devicePrivateKey: identity.privateKey,
+      url: `${base.replace("http", "ws")}/api/ws/device`, deviceId: "dev-unknown", devicePrivateKey: identity.privateKey,
       serverPublicKey: generateIdentity().publicKey, report: { protocol: "x", model: "x", actions: [] }, onCommand: () => undefined,
       onStateChange: (state, detail) => states.push(`${state}:${detail ?? ""}`),
     });
@@ -156,7 +156,7 @@ describe("encrypted device link", () => {
 
 describe("console WebSocket", () => {
   const open = async (token: string) => {
-    const socket = new WebSocket(`${base.replace("http", "ws")}/ws/v1`);
+    const socket = new WebSocket(`${base.replace("http", "ws")}/api/ws/v1`);
     const messages: ServerMessage[] = [];
     socket.on("message", (data) => messages.push(JSON.parse(data.toString()) as ServerMessage));
     await new Promise((resolve) => socket.once("open", resolve));

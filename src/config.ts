@@ -6,11 +6,6 @@ const list = z
   .default("")
   .transform((value) => value.split(",").map((item) => item.trim()).filter(Boolean));
 
-const flag = z
-  .enum(["true", "false"])
-  .default("false")
-  .transform((value) => value === "true");
-
 const schema = z.object({
   NODE_ENV: z.string().default("development"),
   PORT: z.coerce.number().int().default(8080),
@@ -23,8 +18,8 @@ const schema = z.object({
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
   /** Set only when the console is served from another origin than the API. */
   CORS_ORIGIN: z.string().optional(),
-  /** Demo only: approves every enrollment request on arrival. Refused when NODE_ENV=production. */
-  DEV_AUTO_APPROVE_ENROLLMENT: flag,
+  /** Built-in accounts, "name:role:password" separated by commas. */
+  LOCAL_USERS: z.string().default(""),
 
   LDAP_URL: z.string().optional(),
   LDAP_NAME: z.string().default("Corporate directory"),
@@ -90,10 +85,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   }
   const raw = parsed.data;
 
-  if (raw.NODE_ENV === "production" && raw.DEV_AUTO_APPROVE_ENROLLMENT) {
-    throw new Error("DEV_AUTO_APPROVE_ENROLLMENT must not be enabled in production");
-  }
-
   const ldap = optionalGroup("LDAP", {
     url: raw.LDAP_URL,
     bindDn: raw.LDAP_BIND_DN,
@@ -125,7 +116,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     sessionTtlHours: raw.SESSION_TTL_HOURS,
     corsOrigin: raw.CORS_ORIGIN,
     trustProxyHops: raw.TRUST_PROXY_HOPS,
-    autoApproveEnrollment: raw.DEV_AUTO_APPROVE_ENROLLMENT,
+    localUsers: raw.LOCAL_USERS,
     ldap,
     ldapGroups: { admin: raw.LDAP_ADMIN_GROUPS, operator: raw.LDAP_OPERATOR_GROUPS, viewer: raw.LDAP_VIEWER_GROUPS } satisfies RoleGroups,
     entra,

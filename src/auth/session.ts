@@ -32,7 +32,7 @@ export class SessionService {
     try {
       const { payload } = await jwtVerify(token, this.key, { issuer: ISSUER, algorithms: [ALGORITHM] });
       const { name, role, provider } = payload as Record<string, string>;
-      if (!payload.sub || !name || !isRole(role) || (provider !== "ldap" && provider !== "entra")) return null;
+      if (!payload.sub || !name || !isRole(role) || (provider !== "local" && provider !== "ldap" && provider !== "entra")) return null;
       return { username: payload.sub, displayName: name, role, provider };
     } catch {
       return null;

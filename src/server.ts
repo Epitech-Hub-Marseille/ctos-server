@@ -4,6 +4,7 @@ import { WebSocketServer } from "ws";
 import { createApp } from "./app.js";
 import { EntraAuthenticator } from "./auth/entra.js";
 import { LdapAuthenticator } from "./auth/ldap.js";
+import { LocalAuthenticator, parseLocalUsers } from "./auth/local.js";
 import { SessionService } from "./auth/session.js";
 import type { Config } from "./config.js";
 import { attachConsoleHub } from "./console/hub.js";
@@ -26,13 +27,13 @@ export function createRuntime(config: Config) {
     sessions,
     fleet,
     registry,
+    local: config.localUsers ? new LocalAuthenticator(parseLocalUsers(config.localUsers)) : null,
     ldap: config.ldap && { authenticator: new LdapAuthenticator(config.ldap, config.ldapGroups), name: config.ldap.name },
     entra: config.entra && { authenticator: new EntraAuthenticator(config.entra, config.entraGroups), name: config.entra.name },
     server: { publicKey: identity.publicKey, fingerprint: identity.fingerprint },
     publicUrl: config.publicUrl,
     corsOrigin: config.corsOrigin,
     trustProxyHops: config.trustProxyHops,
-    autoApproveEnrollment: config.autoApproveEnrollment,
   });
 
   const server = createServer(app);
@@ -43,7 +44,7 @@ export function createRuntime(config: Config) {
 
   server.on("upgrade", (request, socket, head) => {
     const { pathname } = new URL(request.url ?? "/", "http://localhost");
-    const target = pathname === "/ws/v1" ? consoleWss : pathname === "/ws/device" ? deviceWss : null;
+    const target = pathname === "/api/ws/v1" ? consoleWss : pathname === "/api/ws/device" ? deviceWss : null;
     if (!target) return void socket.destroy();
     target.handleUpgrade(request, socket, head, (ws) => target.emit("connection", ws, request));
   });

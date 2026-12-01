@@ -8,6 +8,7 @@ import { HttpError } from "./auth/errors.js";
 import type { EntraAuthenticator } from "./auth/entra.js";
 import { FailureTracker } from "./auth/failureTracker.js";
 import type { LdapAuthenticator } from "./auth/ldap.js";
+import type { LocalAuthenticator } from "./auth/local.js";
 import type { SessionService } from "./auth/session.js";
 import { TicketStore } from "./auth/tickets.js";
 import type { FleetService } from "./fleet/fleet.js";
@@ -18,13 +19,13 @@ export interface AppDependencies {
   sessions: SessionService;
   fleet: FleetService;
   registry: DeviceRegistry;
+  local: LocalAuthenticator | null;
   ldap: { authenticator: LdapAuthenticator; name: string } | null;
   entra: { authenticator: EntraAuthenticator; name: string } | null;
   server: { publicKey: string; fingerprint: string };
   publicUrl: string;
   corsOrigin?: string;
   trustProxyHops: number;
-  autoApproveEnrollment: boolean;
 }
 
 const ROLE_RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
@@ -84,30 +85,39 @@ export function createApp(deps: AppDependencies) {
   const api = express.Router();
   app.use("/api/v1", api);
 
-  app.get("/healthz", (_req, res) => void res.json({ status: "ok" }));
+  app.get("/api/healthz", (_req, res) => void res.json({ status: "ok" }));
 
   // Authentication
   api.get("/auth/providers", (_req, res) => {
     res.json([
+      ...(deps.local ? [{ id: "local", name: "Local account" }] : []),
       ...(deps.ldap ? [{ id: "ldap", name: deps.ldap.name }] : []),
       ...(deps.entra ? [{ id: "entra", name: deps.entra.name }] : []),
     ]);
   });
 
-  api.post("/auth/ldap/login", limiter(LOGIN_ATTEMPTS_PER_MINUTE), asyncHandler(async (req, res) => {
-    if (!deps.ldap) throw new HttpError(503, "auth_unavailable", "Directory sign-in is not configured");
+  /** Username and password sign-in for the built-in accounts and for LDAP/AD. */
+  const passwordProviders: Record<string, ((username: string, password: string) => Promise<SessionUser> | SessionUser) | undefined> = {
+    local: deps.local ? (username, password) => deps.local!.authenticate(username, password) : undefined,
+    ldap: deps.ldap ? (username, password) => deps.ldap!.authenticator.authenticate(username, password) : undefined,
+  };
+
+  api.post("/auth/:provider/login", limiter(LOGIN_ATTEMPTS_PER_MINUTE), asyncHandler(async (req, res) => {
+    const provider = String(req.params.provider);
+    const authenticate = passwordProviders[provider];
+    if (!authenticate) throw new HttpError(503, "auth_unavailable", "This sign-in method is not configured");
     const { username, password } = z.object({ username: z.string(), password: z.string() }).parse(req.body);
     if (failures.isLocked(username)) {
       throw new HttpError(429, "rate_limited", "Too many failed attempts for this account, try again in 15 minutes");
     }
     try {
-      const sessionUser = await deps.ldap.authenticator.authenticate(username, password);
+      const sessionUser = await authenticate(username, password);
       failures.clear(username);
-      log("login.success", { provider: "ldap", username, role: sessionUser.role, address: req.ip });
+      log("login.success", { provider, username, role: sessionUser.role, address: req.ip });
       res.json(await deps.sessions.issue(sessionUser));
     } catch (error) {
       if (error instanceof HttpError && error.code === "invalid_credentials") failures.recordFailure(username);
-      log("login.failure", { provider: "ldap", username, address: req.ip, code: error instanceof HttpError ? error.code : "error" });
+      log("login.failure", { provider, username, address: req.ip, code: error instanceof HttpError ? error.code : "error" });
       throw error;
     }
   }));
@@ -148,10 +158,6 @@ export function createApp(deps: AppDependencies) {
   api.post("/enroll", limiter(ENROLL_REQUESTS_PER_MINUTE), (req, res) => {
     const body = z.object({ publicKey: z.string().max(400), model: z.string().min(1), name: z.string().optional() }).parse(req.body);
     const record = deps.registry.requestEnrollment(body.publicKey, body.model, body.name);
-    if (deps.autoApproveEnrollment && record.status === "pending") {
-      deps.registry.approve(record.deviceId);
-      log("enrollment.auto_approved", { deviceId: record.deviceId });
-    }
     res.status(202).json(deps.registry.toEnrollment(record));
   });
 

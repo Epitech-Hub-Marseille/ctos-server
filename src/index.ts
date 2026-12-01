@@ -11,8 +11,7 @@ server.listen(config.port, () => {
     ldap: Boolean(config.ldap),
     entra: Boolean(config.entra),
     serverKeyFingerprint: identity.fingerprint,
-    autoApproveEnrollment: config.autoApproveEnrollment,
+    local: Boolean(config.localUsers),
   });
-  if (!config.ldap && !config.entra) log("server.warning", { message: "No sign-in method configured, nobody can log in" });
-  if (config.autoApproveEnrollment) log("server.warning", { message: "DEV_AUTO_APPROVE_ENROLLMENT is on, every device that asks is accepted" });
+  if (!config.localUsers && !config.ldap && !config.entra) log("server.warning", { message: "No sign-in method configured, nobody can log in" });
 });

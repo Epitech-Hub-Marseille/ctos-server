@@ -96,7 +96,7 @@ async function run(device: (typeof SIMULATED)[number], serverKey: string): Promi
 
   let battery = device.battery;
   const client: DeviceLinkClient = new DeviceLinkClient({
-    url: `${SERVER_URL.replace(/^http/, "ws")}/ws/device`,
+    url: `${SERVER_URL.replace(/^http/, "ws")}/api/ws/device`,
     deviceId,
     devicePrivateKey: stored.privateKey,
     serverPublicKey: serverKey,
