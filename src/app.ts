@@ -7,8 +7,9 @@ import { parseCommandRequest } from "./console/commandRequest.js";
 import { HttpError } from "./auth/errors.js";
 import type { EntraAuthenticator } from "./auth/entra.js";
 import { FailureTracker } from "./auth/failureTracker.js";
+import type { GroupStore } from "./auth/groupStore.js";
 import type { LdapAuthenticator } from "./auth/ldap.js";
-import type { LocalAuthenticator } from "./auth/local.js";
+import type { LocalAccounts } from "./auth/local.js";
 import type { SessionService } from "./auth/session.js";
 import { TicketStore } from "./auth/tickets.js";
 import type { FleetService } from "./fleet/fleet.js";
@@ -19,7 +20,8 @@ export interface AppDependencies {
   sessions: SessionService;
   fleet: FleetService;
   registry: DeviceRegistry;
-  local: LocalAuthenticator | null;
+  groups: GroupStore;
+  local: LocalAccounts | null;
   ldap: { authenticator: LdapAuthenticator; name: string } | null;
   entra: { authenticator: EntraAuthenticator; name: string } | null;
   server: { publicKey: string; fingerprint: string };
@@ -31,6 +33,13 @@ export interface AppDependencies {
 }
 
 const ROLE_RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
+
+const groupGrantRequest = z.object({
+  provider: z.enum(["ldap", "entra"]),
+  group: z.string().trim().min(1).max(256),
+  role: z.enum(["viewer", "operator", "admin"]),
+  label: z.string().trim().max(64).optional(),
+});
 
 const asyncHandler = (handler: (req: Request, res: Response) => Promise<void> | void): RequestHandler =>
   (req, res, next) => Promise.resolve(handler(req, res)).catch(next);
@@ -59,7 +68,7 @@ export function createApp(deps: AppDependencies) {
       res.set({
         "access-control-allow-origin": deps.corsOrigin!,
         "access-control-allow-headers": "authorization, content-type",
-        "access-control-allow-methods": "GET, POST, OPTIONS",
+        "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
       });
       if (req.method === "OPTIONS") return void res.sendStatus(204);
       next();
@@ -97,21 +106,18 @@ export function createApp(deps: AppDependencies) {
   });
 
   /** Username and password sign-in for the built-in accounts and for LDAP/AD. */
-  const passwordProviders: Record<string, ((username: string, password: string) => Promise<SessionUser> | SessionUser) | undefined> = {
+  const passwordProviders: Record<string, ((username: string, password: string) => Promise<SessionUser>) | undefined> = {
     local: deps.local ? (username, password) => deps.local!.authenticate(username, password) : undefined,
     ldap: deps.ldap ? (username, password) => deps.ldap!.authenticator.authenticate(username, password) : undefined,
   };
 
-  api.post("/auth/:provider/login", limiter(deps.loginAttemptsPerMinute), asyncHandler(async (req, res) => {
-    const provider = String(req.params.provider);
-    const authenticate = passwordProviders[provider];
-    if (!authenticate) throw new HttpError(503, "auth_unavailable", "This sign-in method is not configured");
-    const { username, password } = z.object({ username: z.string(), password: z.string() }).parse(req.body);
+  /** Runs a credential check under the per-account lockout, logs the outcome and answers with a session. */
+  const signIn = async (req: Request, res: Response, provider: string, username: string, check: () => Promise<SessionUser>) => {
     if (failures.isLocked(username)) {
       throw new HttpError(429, "rate_limited", "Too many failed attempts for this account, try again in 15 minutes");
     }
     try {
-      const sessionUser = await authenticate(username, password);
+      const sessionUser = await check();
       failures.clear(username);
       log("login.success", { provider, username, role: sessionUser.role, address: req.ip });
       res.json(await deps.sessions.issue(sessionUser));
@@ -120,6 +126,22 @@ export function createApp(deps: AppDependencies) {
       log("login.failure", { provider, username, address: req.ip, code: error instanceof HttpError ? error.code : "error" });
       throw error;
     }
+  };
+
+  api.post("/auth/:provider/login", limiter(deps.loginAttemptsPerMinute), asyncHandler(async (req, res) => {
+    const provider = String(req.params.provider);
+    const authenticate = passwordProviders[provider];
+    if (!authenticate) throw new HttpError(503, "auth_unavailable", "This sign-in method is not configured");
+    const { username, password } = z.object({ username: z.string(), password: z.string() }).parse(req.body);
+    await signIn(req, res, provider, username, () => authenticate(username, password));
+  }));
+
+  /** Replaces a local password, including the temporary one, and signs in. */
+  api.post("/auth/local/password", limiter(deps.loginAttemptsPerMinute), asyncHandler(async (req, res) => {
+    const local = deps.local;
+    if (!local) throw new HttpError(503, "auth_unavailable", "This sign-in method is not configured");
+    const body = z.object({ username: z.string(), currentPassword: z.string(), newPassword: z.string() }).parse(req.body);
+    await signIn(req, res, "local", body.username, () => local.changePassword(body.username, body.currentPassword, body.newPassword));
   }));
 
   api.get("/auth/entra/login", (_req, res) => {
@@ -155,11 +177,14 @@ export function createApp(deps: AppDependencies) {
   api.get("/auth/me", guard("viewer"), (_req, res) => void res.json(user(res)));
 
   // Device enrollment, called by the devices themselves
-  api.post("/enroll", limiter(deps.enrollRequestsPerMinute), (req, res) => {
+  /** Public by nature. A device that fetches it here must still have its fingerprint checked by a person. */
+  api.get("/server-key", (_req, res) => void res.json(deps.server));
+
+  api.post("/enroll", limiter(deps.enrollRequestsPerMinute), asyncHandler(async (req, res) => {
     const body = z.object({ publicKey: z.string().max(400), model: z.string().min(1), name: z.string().optional() }).parse(req.body);
-    const record = deps.registry.requestEnrollment(body.publicKey, body.model, body.name);
+    const record = await deps.registry.requestEnrollment(body.publicKey, body.model, body.name);
     res.status(202).json(deps.registry.toEnrollment(record));
-  });
+  }));
 
   api.get("/enroll/:deviceId", (req, res) => {
     const record = deps.registry.get(req.params.deviceId);
@@ -193,7 +218,7 @@ export function createApp(deps: AppDependencies) {
     res.json(found);
   });
   api.post("/devices/:deviceId/commands", guard("operator"), (req, res) => {
-    const record = deps.fleet.submit(String(req.params.deviceId), parseCommandRequest(req.body), user(res).username);
+    const record = deps.fleet.submit(String(req.params.deviceId), parseCommandRequest(req.body), user(res));
     res.status(202).json(record);
   });
 
@@ -201,23 +226,36 @@ export function createApp(deps: AppDependencies) {
   api.get("/admin/enrollments", guard("admin"), (_req, res) => {
     res.json(deps.registry.list().map((record) => deps.registry.toEnrollment(record)));
   });
-  api.post("/admin/enrollments/:deviceId/approve", guard("admin"), (req, res) => {
+  api.post("/admin/enrollments/:deviceId/approve", guard("admin"), asyncHandler(async (req, res) => {
     const name = z.object({ name: z.string().optional() }).parse(req.body ?? {}).name;
-    const record = deps.registry.approve(String(req.params.deviceId), name);
+    const record = await deps.registry.approve(String(req.params.deviceId), name);
     log("enrollment.approved", { actor: user(res).username, deviceId: record.deviceId, fingerprint: fingerprint(record.publicKey) });
     res.json(deps.registry.toEnrollment(record));
-  });
-  api.post("/admin/enrollments/:deviceId/deny", guard("admin"), (req, res) => {
-    const record = deps.registry.deny(String(req.params.deviceId));
+  }));
+  api.post("/admin/enrollments/:deviceId/deny", guard("admin"), asyncHandler(async (req, res) => {
+    const record = await deps.registry.deny(String(req.params.deviceId));
     log("enrollment.denied", { actor: user(res).username, deviceId: record.deviceId });
     res.json(deps.registry.toEnrollment(record));
-  });
-  api.post("/admin/devices/:deviceId/revoke", guard("admin"), (req, res) => {
-    const record = deps.registry.revoke(String(req.params.deviceId));
-    deps.fleet.revoke(record.deviceId);
+  }));
+  api.post("/admin/devices/:deviceId/revoke", guard("admin"), asyncHandler(async (req, res) => {
+    const deviceId = String(req.params.deviceId);
+    const saved = deps.registry.revoke(deviceId);
+    deps.fleet.revoke(deviceId);
+    const record = await saved;
     log("device.revoked", { actor: user(res).username, deviceId: record.deviceId });
     res.json(deps.registry.toEnrollment(record));
-  });
+  }));
+  api.get("/admin/groups", guard("admin"), (_req, res) => void res.json(deps.groups.list()));
+  api.post("/admin/groups", guard("admin"), asyncHandler(async (req, res) => {
+    const grant = await deps.groups.add(groupGrantRequest.parse(req.body));
+    log("group.authorized", { actor: user(res).username, provider: grant.provider, group: grant.group, role: grant.role });
+    res.status(201).json(grant);
+  }));
+  api.delete("/admin/groups/:groupId", guard("admin"), asyncHandler(async (req, res) => {
+    const grant = await deps.groups.remove(String(req.params.groupId));
+    log("group.removed", { actor: user(res).username, provider: grant.provider, group: grant.group, role: grant.role });
+    res.json(grant);
+  }));
   api.get("/admin/server-key", guard("admin"), (_req, res) => void res.json(deps.server));
 
   api.use((_req, _res, next) => next(new HttpError(404, "not_found", "Unknown route")));

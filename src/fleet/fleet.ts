@@ -5,7 +5,9 @@ import {
   type CommandRecord,
   type CommandRequest,
   type Device,
+  type Role,
   type ServerMessage,
+  type SessionUser,
   type TelemetrySample,
 } from "@ctos/contract";
 import type { DeviceMessage } from "@ctos/contract/link";
@@ -15,6 +17,8 @@ import type { DeviceRegistry } from "./registry.js";
 
 const LOW_BATTERY_PERCENT = 20;
 const MAX_COMMANDS_PER_DEVICE = 50;
+const DEFAULT_CONTROL_IDLE_MS = 30_000;
+const MAX_CONTROLLER_NAME = 64;
 const DEFAULT_ORDER_TIMEOUT_MS = 30_000;
 const DEFAULT_VIDEO_FPS = 10;
 /** Frames arriving faster than the agreed rate (plus a little slack for jitter) are dropped. */
@@ -25,6 +29,8 @@ const REVOKED_CLOSE_CODE = 4403;
 
 /** What the fleet needs from a connected device, so it does not depend on WebSocket details. */
 export interface DeviceConnection {
+  /** Tells the device who is in control, or that control ended. */
+  setController(controller: Controller): void;
   /** Asks the device to start or stop sending video.frame. */
   setVideo(streaming: boolean, fps: number): boolean;
   sendCommand(payload: { commandId: string; action: string; params: CommandRequest["params"]; direct: boolean }): boolean;
@@ -40,6 +46,15 @@ interface LiveDevice {
 type Listener = (message: ServerMessage) => void;
 type Payload<T extends DeviceMessage["type"]> = Extract<DeviceMessage, { type: T }>["payload"];
 
+/** Who is acting on a device, as announced to it. */
+export interface Controller {
+  active: boolean;
+  userName: string;
+  role: Role;
+}
+
+type CommandingUser = Pick<SessionUser, "username" | "displayName" | "role">;
+
 /**
  * Live state of the fleet: who is connected, command history and fan-out to the console.
  * Enrollment data lives in the registry, everything here is rebuilt as devices reconnect.
@@ -52,9 +67,12 @@ export class FleetService {
   private readonly watchers = new Map<string, Set<string>>();
   private readonly lastFrameAt = new Map<string, number>();
 
+  private readonly controllers = new Map<string, { controller: Controller; idleTimer: NodeJS.Timeout }>();
+
   constructor(
     private readonly registry: DeviceRegistry,
     private readonly orderTimeoutMs = DEFAULT_ORDER_TIMEOUT_MS,
+    private readonly controlIdleMs = DEFAULT_CONTROL_IDLE_MS,
   ) {}
 
   subscribe(listener: Listener): () => void {
@@ -85,6 +103,8 @@ export class FleetService {
     const previous = this.live.get(deviceId);
     this.live.set(deviceId, { connection, batteryPercent: previous?.batteryPercent ?? 0, lastSeen: new Date().toISOString() });
     if (previous) previous.connection.close(REPLACED_CLOSE_CODE);
+    const held = this.controllers.get(deviceId);
+    if (held) connection.setController(held.controller);
     // Someone was already watching before the device (re)connected: resume the stream.
     if (this.watchers.get(deviceId)?.size) connection.setVideo(true, this.videoFps(deviceId));
     this.publishStatus(deviceId);
@@ -103,7 +123,9 @@ export class FleetService {
   }
 
   onCapabilities(deviceId: string, report: Payload<"capabilities.report">): void {
-    this.registry.saveCapabilities(deviceId, report.protocol, report.actions, report.video);
+    this.registry.saveCapabilities(deviceId, report.protocol, report.actions, report.video).catch((error: unknown) => {
+      log("database.error", { deviceId, cause: error instanceof Error ? error.message : String(error) });
+    });
     this.publishStatus(deviceId);
     if (this.watchers.get(deviceId)?.size) this.live.get(deviceId)?.connection.setVideo(true, this.videoFps(deviceId));
   }
@@ -169,7 +191,7 @@ export class FleetService {
   }
 
   /** Validates, records and sends a command. Throws HttpError with a code the API maps to a status. */
-  submit(deviceId: string, request: CommandRequest, actor: string, requestId?: string): CommandRecord {
+  submit(deviceId: string, request: CommandRequest, user: CommandingUser, requestId?: string): CommandRecord {
     const device = this.toDevice(deviceId);
     const capabilities = this.capabilities(deviceId);
     const live = this.live.get(deviceId);
@@ -184,17 +206,47 @@ export class FleetService {
     const record: CommandRecord = {
       id: randomUUID(), deviceId, action: request.action, params: request.params, status: "accepted", createdAt: now, updatedAt: now,
     };
+    this.takeControl(deviceId, user); // before the command, so the device knows who it comes from
     const sent = live.connection.sendCommand({ commandId: record.id, action: request.action, params: request.params, direct: isDirect });
     if (!sent) throw new HttpError(409, "device_offline", `Device "${deviceId}" is not reachable`);
 
     // Direct actions are applied but never recorded, see ADR 0001.
     if (isDirect) return { ...record, status: "succeeded" };
 
-    log("command", { actor, deviceId, action: request.action });
+    log("command", { actor: user.username, deviceId, action: request.action });
     this.commands.set(deviceId, [record, ...this.commandsFor(deviceId)].slice(0, MAX_COMMANDS_PER_DEVICE));
     this.publish({ type: "command.update", requestId, command: { ...record } });
     this.timers.set(record.id, setTimeout(() => this.update(record, "failed", "No answer from the device"), this.orderTimeoutMs));
     return { ...record };
+  }
+
+  /** Marks the user as in control of the device, until no command arrives for a while. */
+  private takeControl(deviceId: string, user: CommandingUser): void {
+    const controller: Controller = { active: true, userName: user.displayName.slice(0, MAX_CONTROLLER_NAME), role: user.role };
+    const held = this.controllers.get(deviceId);
+    clearTimeout(held?.idleTimer);
+    this.controllers.set(deviceId, { controller, idleTimer: this.startIdleTimer(deviceId) });
+    if (held?.controller.userName === controller.userName && held.controller.role === controller.role) return;
+    log("control.taken", { actor: user.username, deviceId });
+    this.live.get(deviceId)?.connection.setController(controller);
+  }
+
+  private startIdleTimer(deviceId: string): NodeJS.Timeout {
+    return setTimeout(() => this.releaseControlIfIdle(deviceId), this.controlIdleMs).unref();
+  }
+
+  private releaseControlIfIdle(deviceId: string): void {
+    const held = this.controllers.get(deviceId);
+    if (!held) return;
+    // A long order is still the operator acting on the robot.
+    const isBusy = this.commandsFor(deviceId).some((record) => record.status === "accepted" || record.status === "running");
+    if (isBusy) {
+      held.idleTimer = this.startIdleTimer(deviceId);
+      return;
+    }
+    this.controllers.delete(deviceId);
+    log("control.released", { deviceId });
+    this.live.get(deviceId)?.connection.setController({ ...held.controller, active: false });
   }
 
   private update(record: CommandRecord, status: CommandRecord["status"], message?: string): void {

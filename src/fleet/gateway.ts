@@ -6,7 +6,7 @@ import {
   ServerHandshake, parseAuth, parseDeviceMessage, parseHello, type DeviceMessage, type SecureChannel,
 } from "@ctos/contract/link";
 import { log } from "../log.js";
-import type { FleetService, DeviceConnection } from "./fleet.js";
+import type { Controller, FleetService, DeviceConnection } from "./fleet.js";
 import { SlidingWindowLimiter } from "./limiter.js";
 import type { DeviceRegistry } from "./registry.js";
 
@@ -23,7 +23,7 @@ export function clientAddress(request: IncomingMessage, trustProxyHops: number):
   return forwarded[forwarded.length - trustProxyHops] ?? direct;
 }
 
-type DeviceFrame = { type: "session.ready" | "command" | "video.start" | "video.stop"; payload: unknown };
+type DeviceFrame = { type: "session.ready" | "command" | "video.start" | "video.stop" | "session.controller"; payload: unknown };
 
 interface GatewayOptions {
   wss: WebSocketServer;
@@ -77,6 +77,10 @@ class DeviceSession implements DeviceConnection {
 
   sendCommand(payload: { commandId: string; action: string; params: Record<string, string | number | boolean>; direct: boolean }): boolean {
     return this.sendFrame({ type: "command", payload });
+  }
+
+  setController(controller: Controller): void {
+    this.sendFrame({ type: "session.controller", payload: controller });
   }
 
   setVideo(streaming: boolean, fps: number): boolean {

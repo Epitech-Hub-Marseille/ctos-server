@@ -69,39 +69,39 @@ function fakeDirectory(options: { password?: string; userGroups?: string[]; down
 describe("LdapAuthenticator", () => {
   it("signs_in_a_member_of_a_configured_group", async () => {
     const { createClient } = fakeDirectory();
-    const user = await new LdapAuthenticator(ldapConfig, groups, createClient).authenticate("alice", "secret");
+    const user = await new LdapAuthenticator(ldapConfig, () => groups, createClient).authenticate("alice", "secret");
     expect(user).toEqual({ username: "alice", displayName: "Alice Martin", role: "operator", provider: "ldap" });
   });
 
   it("rejects_a_wrong_password", async () => {
     const { createClient } = fakeDirectory();
-    await expect(new LdapAuthenticator(ldapConfig, groups, createClient).authenticate("alice", "nope")).rejects.toMatchObject({ code: "invalid_credentials" });
+    await expect(new LdapAuthenticator(ldapConfig, () => groups, createClient).authenticate("alice", "nope")).rejects.toMatchObject({ code: "invalid_credentials" });
   });
 
   it("rejects_an_empty_password_without_asking_the_directory", async () => {
     const { createClient, filters } = fakeDirectory();
-    await expect(new LdapAuthenticator(ldapConfig, groups, createClient).authenticate("alice", "")).rejects.toMatchObject({ code: "invalid_credentials" });
+    await expect(new LdapAuthenticator(ldapConfig, () => groups, createClient).authenticate("alice", "")).rejects.toMatchObject({ code: "invalid_credentials" });
     expect(filters).toHaveLength(0);
   });
 
   it("answers_unknown_user_like_a_wrong_password", async () => {
     const { createClient } = fakeDirectory();
-    await expect(new LdapAuthenticator(ldapConfig, groups, createClient).authenticate("mallory", "x")).rejects.toMatchObject({ code: "invalid_credentials" });
+    await expect(new LdapAuthenticator(ldapConfig, () => groups, createClient).authenticate("mallory", "x")).rejects.toMatchObject({ code: "invalid_credentials" });
   });
 
   it("refuses_a_user_in_no_configured_group", async () => {
     const { createClient } = fakeDirectory({ userGroups: ["unrelated"] });
-    await expect(new LdapAuthenticator(ldapConfig, groups, createClient).authenticate("alice", "secret")).rejects.toMatchObject({ status: 403 });
+    await expect(new LdapAuthenticator(ldapConfig, () => groups, createClient).authenticate("alice", "secret")).rejects.toMatchObject({ status: 403 });
   });
 
   it("reports_an_unreachable_directory_as_unavailable", async () => {
     const { createClient } = fakeDirectory({ down: true });
-    await expect(new LdapAuthenticator(ldapConfig, groups, createClient).authenticate("alice", "secret")).rejects.toMatchObject({ code: "auth_unavailable" });
+    await expect(new LdapAuthenticator(ldapConfig, () => groups, createClient).authenticate("alice", "secret")).rejects.toMatchObject({ code: "auth_unavailable" });
   });
 
   it("escapes_the_username_in_the_search_filter", async () => {
     const { createClient, filters } = fakeDirectory();
-    await new LdapAuthenticator(ldapConfig, groups, createClient).authenticate("*)(uid=*", "x").catch(() => undefined);
+    await new LdapAuthenticator(ldapConfig, () => groups, createClient).authenticate("*)(uid=*", "x").catch(() => undefined);
     expect(filters[0]).toBe("(sAMAccountName=\\2a\\29\\28uid=\\2a)");
   });
 });
@@ -119,7 +119,7 @@ describe("EntraAuthenticator", () => {
       .setIssuedAt()
       .setExpirationTime(overrides.expires ?? "5m")
       .sign(privateKey);
-    return { jwt, authenticator: new EntraAuthenticator(config, entraGroups, { keys: publicKey }) };
+    return { jwt, authenticator: new EntraAuthenticator(config, () => entraGroups, { keys: publicKey }) };
   }
 
   it("accepts_a_valid_token_and_maps_the_group_to_a_role", async () => {
@@ -127,8 +127,8 @@ describe("EntraAuthenticator", () => {
     expect(await authenticator.userFromIdToken(jwt, "n1")).toEqual({ username: "bob@corp.com", displayName: "Bob", role: "operator", provider: "entra" });
   });
 
-  it("maps_an_app_role_too", async () => {
-    const { jwt, authenticator } = await tokenWith({ roles: ["group-admin"] });
+  it("maps_a_built_in_app_role_without_any_configured_group", async () => {
+    const { jwt, authenticator } = await tokenWith({ roles: ["ctos-admin"] });
     expect((await authenticator.userFromIdToken(jwt, "n1")).role).toBe("admin");
   });
 
@@ -160,6 +160,21 @@ describe("EntraAuthenticator", () => {
   it("explains_the_group_overage_case", async () => {
     const { jwt, authenticator } = await tokenWith({ _claim_names: { groups: "src1" } });
     await expect(authenticator.userFromIdToken(jwt, "n1")).rejects.toThrow(/too many groups/);
+  });
+
+  it("gives_the_highest_of_the_app_role_and_the_group_role", async () => {
+    const { jwt, authenticator } = await tokenWith({ groups: ["group-op"], roles: ["ctos-admin"] });
+    await expect(authenticator.userFromIdToken(jwt, "n1")).resolves.toMatchObject({ role: "admin" });
+  });
+
+  it("does_not_treat_an_app_role_value_listed_as_a_group_as_a_role", async () => {
+    const { jwt, authenticator } = await tokenWith({ groups: ["ctos-admin"] });
+    await expect(authenticator.userFromIdToken(jwt, "n1")).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("accepts_an_app_role_even_when_the_group_list_overflows", async () => {
+    const { jwt, authenticator } = await tokenWith({ _claim_names: { groups: "src1" }, roles: ["ctos-operator"] });
+    await expect(authenticator.userFromIdToken(jwt, "n1")).resolves.toMatchObject({ role: "operator" });
   });
 
   it("builds_an_authorization_url_with_pkce_and_state", async () => {

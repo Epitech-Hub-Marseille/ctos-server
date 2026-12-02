@@ -86,7 +86,7 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
       } else if (message.type === "command") {
         try {
           if (user.role === "viewer") throw new HttpError(403, "forbidden", "Your role cannot send commands");
-          fleet.submit(message.deviceId, parseCommandRequest(message.command), user.username, message.requestId);
+          fleet.submit(message.deviceId, parseCommandRequest(message.command), user, message.requestId);
         } catch (error) {
           const known = error instanceof HttpError ? error : null;
           if (!known) log("console.error", { error: String(error) });

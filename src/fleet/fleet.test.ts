@@ -1,17 +1,17 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { generateIdentity } from "@ctos/contract/link";
 import { describe, expect, it, vi } from "vitest";
+import { MemoryDatabase } from "../db/database.js";
 import { FleetService, type DeviceConnection } from "./fleet.js";
 import { DeviceRegistry } from "./registry.js";
 
-function setup(orderTimeoutMs: number) {
-  const registry = new DeviceRegistry(join(mkdtempSync(join(tmpdir(), "ctos-")), "registry.json"));
-  const request = registry.requestEnrollment(generateIdentity().publicKey, "Buddy");
-  registry.approve(request.deviceId);
-  const fleet = new FleetService(registry, orderTimeoutMs);
-  const connection: DeviceConnection = { sendCommand: vi.fn(() => true), close: vi.fn() };
+const alice = { username: "alice", displayName: "Alice", role: "operator" as const };
+
+async function setup(orderTimeoutMs: number, controlIdleMs?: number) {
+  const registry = await DeviceRegistry.load(new MemoryDatabase());
+  const request = await registry.requestEnrollment(generateIdentity().publicKey, "Buddy");
+  await registry.approve(request.deviceId);
+  const fleet = new FleetService(registry, orderTimeoutMs, controlIdleMs);
+  const connection: DeviceConnection = { sendCommand: vi.fn(() => true), close: vi.fn(), setController: vi.fn() };
   fleet.attach(request.deviceId, connection);
   fleet.onCapabilities(request.deviceId, {
     protocol: "buddy.v1", model: "Buddy",
@@ -23,36 +23,65 @@ function setup(orderTimeoutMs: number) {
 describe("FleetService", () => {
   it("fails_an_order_when_the_device_does_not_answer_in_time", async () => {
     vi.useFakeTimers();
-    const { fleet, deviceId } = setup(1000);
-    const record = fleet.submit(deviceId, { action: "speak", params: { text: "hi" } }, "tester");
+    const { fleet, deviceId } = await setup(1000);
+    const record = fleet.submit(deviceId, { action: "speak", params: { text: "hi" } }, alice);
     await vi.advanceTimersByTimeAsync(1001);
     expect(fleet.commandsFor(deviceId).find((c) => c.id === record.id)).toMatchObject({ status: "failed", message: "No answer from the device" });
     vi.useRealTimers();
   });
 
-  it("keeps_the_final_status_when_a_late_answer_arrives", () => {
-    const { fleet, deviceId } = setup(60_000);
-    const record = fleet.submit(deviceId, { action: "speak", params: { text: "hi" } }, "tester");
+  it("keeps_the_final_status_when_a_late_answer_arrives", async () => {
+    const { fleet, deviceId } = await setup(60_000);
+    const record = fleet.submit(deviceId, { action: "speak", params: { text: "hi" } }, alice);
     fleet.onCommandResult(deviceId, { ref: record.id, status: "succeeded" });
     fleet.onCommandResult(deviceId, { ref: record.id, status: "failed", message: "late" });
     expect(fleet.commandsFor(deviceId)[0]?.status).toBe("succeeded");
   });
 
-  it("closes_the_older_connection_when_a_device_reconnects", () => {
-    const { fleet, connection, deviceId } = setup(60_000);
-    fleet.attach(deviceId, { sendCommand: () => true, close: vi.fn() });
+  it("closes_the_older_connection_when_a_device_reconnects", async () => {
+    const { fleet, connection, deviceId } = await setup(60_000);
+    fleet.attach(deviceId, { sendCommand: () => true, setController: vi.fn(), close: vi.fn() });
     expect(connection.close).toHaveBeenCalledWith(4409);
   });
 
-  it("marks_a_device_offline_after_it_disconnects", () => {
-    const { fleet, connection, deviceId } = setup(60_000);
+  it("marks_a_device_offline_after_it_disconnects", async () => {
+    const { fleet, connection, deviceId } = await setup(60_000);
     fleet.detach(deviceId, connection);
     expect(fleet.getDevice(deviceId)?.status).toBe("offline");
-    expect(() => fleet.submit(deviceId, { action: "speak", params: { text: "x" } }, "t")).toThrow(/offline/);
+    expect(() => fleet.submit(deviceId, { action: "speak", params: { text: "x" } }, alice)).toThrow(/offline/);
   });
 
-  it("flags_a_low_battery_as_degraded", () => {
-    const { fleet, deviceId } = setup(60_000);
+  it("announces_who_takes_control_before_sending_the_first_command", async () => {
+    const { fleet, connection, deviceId } = await setup(60_000);
+    fleet.submit(deviceId, { action: "speak", params: { text: "one" } }, alice);
+    fleet.submit(deviceId, { action: "speak", params: { text: "two" } }, alice);
+    expect(connection.setController).toHaveBeenCalledTimes(1);
+    expect(connection.setController).toHaveBeenCalledWith({ active: true, userName: "Alice", role: "operator" });
+    expect(vi.mocked(connection.setController).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(connection.sendCommand).mock.invocationCallOrder[0]!);
+  });
+
+  it("releases_control_after_a_quiet_period_but_not_while_an_order_runs", async () => {
+    vi.useFakeTimers();
+    const { fleet, connection, deviceId } = await setup(60_000, 1000);
+    const record = fleet.submit(deviceId, { action: "speak", params: { text: "hi" } }, alice);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(connection.setController).toHaveBeenCalledTimes(1);
+    fleet.onCommandResult(deviceId, { ref: record.id, status: "succeeded" });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(connection.setController).toHaveBeenLastCalledWith({ active: false, userName: "Alice", role: "operator" });
+    vi.useRealTimers();
+  });
+
+  it("tells_a_reconnecting_device_who_is_still_in_control", async () => {
+    const { fleet, deviceId } = await setup(60_000);
+    fleet.submit(deviceId, { action: "speak", params: { text: "hi" } }, alice);
+    const reconnected: DeviceConnection = { sendCommand: () => true, close: vi.fn(), setController: vi.fn(), setVideo: vi.fn() };
+    fleet.attach(deviceId, reconnected);
+    expect(reconnected.setController).toHaveBeenCalledWith({ active: true, userName: "Alice", role: "operator" });
+  });
+
+  it("flags_a_low_battery_as_degraded", async () => {
+    const { fleet, deviceId } = await setup(60_000);
     fleet.onTelemetry(deviceId, { batteryPercent: 10, metrics: {} });
     expect(fleet.getDevice(deviceId)?.status).toBe("degraded");
   });

@@ -7,16 +7,16 @@ import type { CommandRecord, ServerMessage, SessionUser } from "@ctos/contract";
 import WebSocket from "ws";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "./config.js";
+import { MemoryDatabase } from "./db/database.js";
 import { createRuntime } from "./server.js";
 
-const SECRET = "integration-secret-integration-secret";
 const actions = [
   { name: "speak", label: "Speak", description: "Say it", mode: "order" as const, params: [{ name: "text", type: "string" as const, required: true, description: "text" }] },
   { name: "drive", label: "Drive", description: "Drive", mode: "direct" as const, params: [{ name: "linear", type: "number" as const, required: true, description: "m/s", min: -1, max: 1 }] },
 ];
 
 let base: string;
-let runtime: ReturnType<typeof createRuntime>;
+let runtime: Awaited<ReturnType<typeof createRuntime>>;
 let tokens: Record<"viewer" | "operator" | "admin", string>;
 const stopClients: Array<() => void> = [];
 
@@ -34,7 +34,7 @@ async function waitFor<T>(check: () => T | undefined | false, timeoutMs = 5000):
 }
 
 /** Enrolls a device, approves it as admin and connects it. Returns the live client and the device id. */
-async function connectDevice(onCommand: DeviceLinkOptions["onCommand"] = () => undefined) {
+async function connectDevice(onCommand: DeviceLinkOptions["onCommand"] = () => undefined, onController?: DeviceLinkOptions["onController"]) {
   const identity = generateIdentity();
   const enrolled = await (await api("/enroll", undefined, { method: "POST", body: JSON.stringify({ publicKey: identity.publicKey, model: "Buddy" }) })).json() as { deviceId: string };
   await api(`/admin/enrollments/${enrolled.deviceId}/approve`, tokens.admin, { method: "POST", body: "{}" });
@@ -46,6 +46,7 @@ async function connectDevice(onCommand: DeviceLinkOptions["onCommand"] = () => u
     serverPublicKey: runtime.identity.publicKey,
     report: { protocol: "buddy.v1", model: "Buddy", actions },
     onCommand,
+    onController,
     onStateChange: (state) => states.push(state),
   });
   client.start();
@@ -56,8 +57,8 @@ async function connectDevice(onCommand: DeviceLinkOptions["onCommand"] = () => u
 }
 
 beforeAll(async () => {
-  const config = loadConfig({ SESSION_SECRET: SECRET, ENROLL_REQUESTS_PER_MINUTE: "1000", DATA_DIR: mkdtempSync(join(tmpdir(), "ctos-it-")) });
-  runtime = createRuntime(config);
+  const config = loadConfig({ LOCAL_USERS: "carol:operator", ENROLL_REQUESTS_PER_MINUTE: "1000", DATA_DIR: mkdtempSync(join(tmpdir(), "ctos-it-")) });
+  runtime = await createRuntime(config, new MemoryDatabase());
   await new Promise<void>((resolve) => runtime.server.listen(0, resolve));
   base = `http://127.0.0.1:${(runtime.server.address() as AddressInfo).port}`;
   const issue = async (role: SessionUser["role"]) => (await runtime.sessions.issue({ username: role, displayName: role, role, provider: "ldap" })).token;
@@ -86,7 +87,64 @@ describe("REST authorization", () => {
   });
 });
 
+describe("local sign-in", () => {
+  const post = (path: string, body: object) => api(path, undefined, { method: "POST", body: JSON.stringify(body) });
+
+  it("gives_a_session_only_after_the_temporary_password_was_replaced", async () => {
+    const username = "carol";
+    const temporary = runtime.temporaryPasswords.find((entry) => entry.username === username)!.password;
+    const refused = await post("/auth/local/login", { username, password: temporary });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: "password_change_required" });
+
+    const changed = await post("/auth/local/password", { username, currentPassword: temporary, newPassword: "chosen-by-carol-123" });
+    const { token } = (await changed.json()) as { token: string };
+    expect((await api("/devices", token)).status).toBe(200);
+    expect((await post("/auth/local/login", { username, password: "chosen-by-carol-123" })).status).toBe(200);
+  });
+});
+
+describe("server key", () => {
+  it("is_public_so_a_device_can_fetch_it_before_enrolling", async () => {
+    const response = await api("/server-key");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ publicKey: runtime.identity.publicKey, fingerprint: runtime.identity.fingerprint });
+  });
+});
+
+describe("authorized groups", () => {
+  const request = { provider: "entra", group: "11111111-0000-0000-0000-000000000000", role: "operator" };
+
+  it("lets_only_an_admin_read_or_change_them", async () => {
+    expect((await api("/admin/groups", tokens.operator)).status).toBe(403);
+    expect((await api("/admin/groups", tokens.operator, { method: "POST", body: JSON.stringify(request) })).status).toBe(403);
+  });
+
+  it("adds_and_removes_a_group", async () => {
+    const created = await api("/admin/groups", tokens.admin, { method: "POST", body: JSON.stringify(request) });
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    expect(await (await api("/admin/groups", tokens.admin)).json()).toMatchObject([request]);
+    expect((await api(`/admin/groups/${id}`, tokens.admin, { method: "DELETE" })).status).toBe(200);
+    expect(await (await api("/admin/groups", tokens.admin)).json()).toEqual([]);
+  });
+
+  it("refuses_an_unknown_role", async () => {
+    const response = await api("/admin/groups", tokens.admin, { method: "POST", body: JSON.stringify({ ...request, role: "root" }) });
+    expect(response.status).toBe(400);
+  });
+});
+
 describe("encrypted device link", () => {
+  it("tells_the_device_who_took_control_from_the_console", async () => {
+    const controllers: Array<{ active: boolean; userName: string; role: string }> = [];
+    const { deviceId } = await connectDevice(() => undefined, (controller) => controllers.push(controller));
+    const response = await api(`/devices/${deviceId}/commands`, tokens.operator, { method: "POST", body: JSON.stringify({ action: "speak", params: { text: "hi" } }) });
+    expect(response.status).toBe(202);
+    await waitFor(() => controllers.length > 0);
+    expect(controllers[0]).toEqual({ active: true, userName: "operator", role: "operator" });
+  });
+
   it("runs_an_order_from_the_console_to_the_device_and_back", async () => {
     const received: string[] = [];
     const { deviceId } = await connectDevice(async (command) => { received.push(command.action); return { status: "succeeded" }; });
@@ -150,7 +208,7 @@ describe("encrypted device link", () => {
 
   it("fails_an_open_order_when_the_device_disconnects", async () => {
     const { deviceId } = await connectDevice(() => new Promise(() => undefined));
-    const record = runtime.fleet.submit(deviceId, { action: "speak", params: { text: "x" } }, "test");
+    const record = runtime.fleet.submit(deviceId, { action: "speak", params: { text: "x" } }, { username: "test", displayName: "Test", role: "operator" });
     stopClients.pop()?.();
     await waitFor(() => runtime.fleet.commandsFor(deviceId).find((c) => c.id === record.id)?.status === "failed");
   });
@@ -278,7 +336,7 @@ describe("video", () => {
 
 describe("rate limits", () => {
   it("answers_429_when_one_address_enrolls_too_often", async () => {
-    const limited = createRuntime(loadConfig({ SESSION_SECRET: SECRET, ENROLL_REQUESTS_PER_MINUTE: "2", DATA_DIR: mkdtempSync(join(tmpdir(), "ctos-rl-")) }));
+    const limited = await createRuntime(loadConfig({ ENROLL_REQUESTS_PER_MINUTE: "2", DATA_DIR: mkdtempSync(join(tmpdir(), "ctos-rl-")) }), new MemoryDatabase());
     await new Promise<void>((resolve) => limited.server.listen(0, resolve));
     const url = `http://127.0.0.1:${(limited.server.address() as AddressInfo).port}/api/v1/enroll`;
     const statuses: number[] = [];

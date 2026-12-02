@@ -1,6 +1,21 @@
 import type { Role } from "@ctos/contract";
 import type { RoleGroups } from "../config.js";
 
+const ROLES_HIGHEST_FIRST: Role[] = ["admin", "operator", "viewer"];
+
+/**
+ * App role values an Entra registration can declare and assign. They are part of ctOS, so they need no
+ * entry in the authorized groups, which only list directory groups.
+ */
+export const ENTRA_APP_ROLES: RoleGroups = { admin: ["ctos-admin"], operator: ["ctos-operator"], viewer: ["ctos-viewer"] };
+
+/** Entra identifies groups by object id, for example "0f8fad5b-d9cb-469f-a165-70867728950e". */
+export const ENTRA_GROUP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function highestRole(...roles: Array<Role | null>): Role | null {
+  return ROLES_HIGHEST_FIRST.find((role) => roles.includes(role)) ?? null;
+}
+
 /** Case-insensitive match on the full value or on the CN of a distinguished name. */
 function matches(configured: string[], memberOf: string[]): boolean {
   const wanted = new Set(configured.map((entry) => entry.toLowerCase()));

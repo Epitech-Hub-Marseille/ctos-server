@@ -3,7 +3,7 @@ import type { SessionUser } from "@ctos/contract";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import type { EntraConfig, RoleGroups } from "../config.js";
 import { HttpError } from "./errors.js";
-import { roleForGroups } from "./roles.js";
+import { ENTRA_APP_ROLES, highestRole, roleForGroups } from "./roles.js";
 
 const PENDING_LOGIN_TTL_MS = 10 * 60 * 1000;
 const LOGIN_HOST = "https://login.microsoftonline.com";
@@ -26,7 +26,8 @@ export class EntraAuthenticator {
 
   constructor(
     private readonly config: EntraConfig,
-    private readonly groups: RoleGroups,
+    /** Read at every sign-in, so changes to the authorized groups apply without a restart. */
+    private readonly groups: () => RoleGroups,
     options: { keys?: KeyResolver; fetchImpl?: typeof fetch } = {},
   ) {
     this.keys = options.keys ?? createRemoteJWKSet(new URL(`${LOGIN_HOST}/${config.tenantId}/discovery/v2.0/keys`));
@@ -105,17 +106,11 @@ export class EntraAuthenticator {
     if (claims.nonce !== expectedNonce || claims.tid !== this.config.tenantId) {
       throw new HttpError(401, "unauthorized", "The Microsoft token is not valid");
     }
-    if (hasGroupOverage(claims)) {
-      throw new HttpError(
-        403,
-        "forbidden",
-        "Your account is in too many groups for the token to list them. Ask an administrator to use app roles or fewer groups",
-      );
-    }
-
-    const memberOf = [...asStrings(claims.groups), ...asStrings(claims.roles)];
-    const role = roleForGroups(this.groups, memberOf);
-    if (!role) throw new HttpError(403, "forbidden", "Your account is not a member of any ctOS group");
+    const role = highestRole(
+      roleForGroups(ENTRA_APP_ROLES, asStrings(claims.roles)),
+      roleForGroups(this.groups(), asStrings(claims.groups)),
+    );
+    if (!role) throw refusal(claims);
 
     const username = String(claims.preferred_username ?? claims.email ?? claims.oid ?? "");
     if (!username) throw new HttpError(401, "unauthorized", "The Microsoft token has no user name");
@@ -125,6 +120,13 @@ export class EntraAuthenticator {
   private sweep(now: number): void {
     for (const [state, login] of this.pending) if (login.expiresAt < now) this.pending.delete(state);
   }
+}
+
+function refusal(claims: Record<string, unknown>): HttpError {
+  const message = hasGroupOverage(claims)
+    ? "Your account is in too many groups for the token to list them. Ask an administrator to assign you an app role"
+    : "Your account is not a member of any ctOS group";
+  return new HttpError(403, "forbidden", message);
 }
 
 function asStrings(value: unknown): string[] {

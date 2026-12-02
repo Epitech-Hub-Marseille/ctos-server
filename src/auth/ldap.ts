@@ -26,7 +26,8 @@ const asStrings = (value: unknown): string[] =>
 export class LdapAuthenticator {
   constructor(
     private readonly config: LdapConfig,
-    private readonly groups: RoleGroups,
+    /** Read at every sign-in, so changes to the authorized groups apply without a restart. */
+    private readonly groups: () => RoleGroups,
     /** Replaceable in tests. */
     private readonly createClient: () => Client = () =>
       new Client({
@@ -49,7 +50,7 @@ export class LdapAuthenticator {
     await this.verifyPassword(entry.dn, password);
 
     const memberOf = await this.findGroups(entry.dn);
-    const role = roleForGroups(this.groups, memberOf);
+    const role = roleForGroups(this.groups(), memberOf);
     if (!role) throw new HttpError(403, "forbidden", "Your account is not a member of any ctOS group");
 
     const displayName = asStrings(entry[this.config.displayNameAttribute])[0] ?? asStrings(entry.cn)[0] ?? username;

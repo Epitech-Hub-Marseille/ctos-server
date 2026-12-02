@@ -1,9 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
 import { fingerprint, loadPublicKey } from "@ctos/contract/link";
 import type { ActionSpec, EnrollmentRequest, EnrollmentStatus, VideoSpec } from "@ctos/contract";
 import { HttpError } from "../auth/errors.js";
+import type { Collection, Database } from "../db/database.js";
 
 const MAX_PENDING_REQUESTS = 50;
 const REQUEST_LIFETIME_MS = 24 * 60 * 60 * 1000;
@@ -25,18 +24,21 @@ export interface DeviceRecord {
 }
 
 /**
- * Enrolled devices and enrollment requests, kept in one JSON file. A file is enough for one server
- * process and a few hundred devices. Writes go through a temp file and a rename so a crash cannot
- * leave a half written registry. Move to a database before running several server instances.
+ * Enrolled devices and enrollment requests. Records are loaded at startup and served from memory, because
+ * the handshake and the fleet read them constantly. Every change is applied in memory first, so a revoke
+ * takes effect even if the database write then fails, and written through to the database.
+ * One server process only: a second one would not see the changes of the first.
  */
 export class DeviceRegistry {
-  private records: DeviceRecord[];
+  private constructor(
+    private readonly collection: Collection<DeviceRecord>,
+    private records: DeviceRecord[],
+    private readonly now: () => number,
+  ) {}
 
-  constructor(
-    private readonly filePath: string,
-    private readonly now: () => number = Date.now,
-  ) {
-    this.records = existsSync(filePath) ? (JSON.parse(readFileSync(filePath, "utf8")) as DeviceRecord[]) : [];
+  static async load(database: Database, now: () => number = Date.now): Promise<DeviceRegistry> {
+    const collection = database.collection<DeviceRecord>("devices");
+    return new DeviceRegistry(collection, await collection.all(), now);
   }
 
   list(): DeviceRecord[] {
@@ -53,7 +55,7 @@ export class DeviceRegistry {
     return record?.status === "active" ? record.publicKey : null;
   }
 
-  requestEnrollment(publicKey: string, model: string, name?: string): DeviceRecord {
+  async requestEnrollment(publicKey: string, model: string, name?: string): Promise<DeviceRecord> {
     try {
       loadPublicKey(publicKey);
     } catch {
@@ -85,43 +87,40 @@ export class DeviceRegistry {
       requestedAt: new Date(this.now()).toISOString(),
     };
     this.records.push(record);
-    this.save();
-    return record;
+    if (existing) await this.collection.delete(existing.deviceId);
+    return this.save(record);
   }
 
-  approve(deviceId: string, name?: string): DeviceRecord {
+  async approve(deviceId: string, name?: string): Promise<DeviceRecord> {
     const record = this.requirePending(deviceId);
     record.status = "active";
     record.decidedAt = new Date(this.now()).toISOString();
     if (name?.trim()) record.name = name.trim().slice(0, MAX_NAME_LENGTH);
-    this.save();
-    return record;
+    return this.save(record);
   }
 
-  deny(deviceId: string): DeviceRecord {
+  async deny(deviceId: string): Promise<DeviceRecord> {
     const record = this.requirePending(deviceId);
     record.status = "denied";
     record.decidedAt = new Date(this.now()).toISOString();
-    this.save();
-    return record;
+    return this.save(record);
   }
 
-  revoke(deviceId: string): DeviceRecord {
+  async revoke(deviceId: string): Promise<DeviceRecord> {
     const record = this.get(deviceId);
     if (!record) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
     record.status = "revoked";
     record.decidedAt = new Date(this.now()).toISOString();
-    this.save();
-    return record;
+    return this.save(record);
   }
 
-  saveCapabilities(deviceId: string, protocol: string, actions: ActionSpec[], video?: VideoSpec): void {
+  async saveCapabilities(deviceId: string, protocol: string, actions: ActionSpec[], video?: VideoSpec): Promise<void> {
     const record = this.get(deviceId);
     if (!record) return;
     record.protocol = protocol;
     record.actions = actions;
     record.video = video;
-    this.save();
+    await this.save(record);
   }
 
   toEnrollment(record: DeviceRecord): EnrollmentRequest {
@@ -149,10 +148,8 @@ export class DeviceRegistry {
     return record;
   }
 
-  private save(): void {
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    const temporary = `${this.filePath}.tmp`;
-    writeFileSync(temporary, JSON.stringify(this.records, null, 2), { mode: 0o600 });
-    renameSync(temporary, this.filePath);
+  private async save(record: DeviceRecord): Promise<DeviceRecord> {
+    await this.collection.put(record.deviceId, record);
+    return record;
   }
 }

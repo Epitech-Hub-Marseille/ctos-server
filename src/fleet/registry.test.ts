@@ -1,72 +1,83 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateIdentity } from "@ctos/contract/link";
 import { describe, expect, it } from "vitest";
+import { MemoryDatabase } from "../db/database.js";
+import { importRegistryFile } from "../db/importRegistry.js";
 import { SlidingWindowLimiter } from "./limiter.js";
 import { DeviceRegistry } from "./registry.js";
 
-const newRegistry = (now = () => 1_000_000) => new DeviceRegistry(join(mkdtempSync(join(tmpdir(), "ctos-")), "registry.json"), now);
+const newRegistry = (now = () => 1_000_000) => DeviceRegistry.load(new MemoryDatabase(), now);
 
-describe("DeviceRegistry", () => {
-  it("only_lets_active_devices_into_the_handshake", () => {
-    const registry = newRegistry();
+describe("DeviceRegistry", async () => {
+  it("only_lets_active_devices_into_the_handshake", async () => {
+    const registry = await newRegistry();
     const { publicKey } = generateIdentity();
-    const request = registry.requestEnrollment(publicKey, "Buddy");
+    const request = await registry.requestEnrollment(publicKey, "Buddy");
     expect(registry.activePublicKey(request.deviceId)).toBeNull();
-    registry.approve(request.deviceId);
+    await registry.approve(request.deviceId);
     expect(registry.activePublicKey(request.deviceId)).toBe(publicKey);
-    registry.revoke(request.deviceId);
+    await registry.revoke(request.deviceId);
     expect(registry.activePublicKey(request.deviceId)).toBeNull();
   });
 
-  it("returns_the_same_request_for_the_same_pending_key", () => {
-    const registry = newRegistry();
+  it("returns_the_same_request_for_the_same_pending_key", async () => {
+    const registry = await newRegistry();
     const { publicKey } = generateIdentity();
-    expect(registry.requestEnrollment(publicKey, "Buddy").deviceId).toBe(registry.requestEnrollment(publicKey, "Buddy").deviceId);
+    expect((await registry.requestEnrollment(publicKey, "Buddy")).deviceId).toBe((await registry.requestEnrollment(publicKey, "Buddy")).deviceId);
   });
 
-  it("rejects_a_key_that_is_not_p256", () => {
-    expect(() => newRegistry().requestEnrollment("bm90IGEga2V5", "Buddy")).toThrow(/P-256/);
+  it("rejects_a_key_that_is_not_p256", async () => {
+    await expect((await newRegistry()).requestEnrollment("bm90IGEga2V5", "Buddy")).rejects.toThrow(/P-256/);
   });
 
-  it("refuses_a_denied_key_for_an_hour", () => {
+  it("refuses_a_denied_key_for_an_hour", async () => {
     let now = 1_000_000;
-    const registry = newRegistry(() => now);
+    const registry = await newRegistry(() => now);
     const { publicKey } = generateIdentity();
-    registry.deny(registry.requestEnrollment(publicKey, "Buddy").deviceId);
-    expect(() => registry.requestEnrollment(publicKey, "Buddy")).toThrow(/denied recently/);
+    await registry.deny((await registry.requestEnrollment(publicKey, "Buddy")).deviceId);
+    await expect(registry.requestEnrollment(publicKey, "Buddy")).rejects.toThrow(/denied recently/);
     now += 61 * 60 * 1000;
-    expect(registry.requestEnrollment(publicKey, "Buddy").status).toBe("pending");
+    expect((await registry.requestEnrollment(publicKey, "Buddy")).status).toBe("pending");
   });
 
-  it("refuses_to_re_enroll_an_active_or_revoked_key", () => {
-    const registry = newRegistry();
+  it("refuses_to_re_enroll_an_active_or_revoked_key", async () => {
+    const registry = await newRegistry();
     const { publicKey } = generateIdentity();
-    registry.approve(registry.requestEnrollment(publicKey, "Buddy").deviceId);
-    expect(() => registry.requestEnrollment(publicKey, "Buddy")).toThrow(/already enrolled/);
+    await registry.approve((await registry.requestEnrollment(publicKey, "Buddy")).deviceId);
+    await expect(registry.requestEnrollment(publicKey, "Buddy")).rejects.toThrow(/already enrolled/);
   });
 
-  it("caps_the_number_of_pending_requests", () => {
-    const registry = newRegistry();
-    for (let i = 0; i < 50; i++) registry.requestEnrollment(generateIdentity().publicKey, "Buddy");
-    expect(() => registry.requestEnrollment(generateIdentity().publicKey, "Buddy")).toThrow(/Too many pending/);
+  it("caps_the_number_of_pending_requests", async () => {
+    const registry = await newRegistry();
+    for (let i = 0; i < 50; i++) await registry.requestEnrollment(generateIdentity().publicKey, "Buddy");
+    await expect(registry.requestEnrollment(generateIdentity().publicKey, "Buddy")).rejects.toThrow(/Too many pending/);
   });
 
-  it("expires_old_pending_requests", () => {
+  it("expires_old_pending_requests", async () => {
     let now = 1_000_000;
-    const registry = newRegistry(() => now);
-    const request = registry.requestEnrollment(generateIdentity().publicKey, "Buddy");
+    const registry = await newRegistry(() => now);
+    const request = await registry.requestEnrollment(generateIdentity().publicKey, "Buddy");
     now += 25 * 60 * 60 * 1000;
     expect(registry.toEnrollment(request).status).toBe("expired");
-    expect(() => registry.approve(request.deviceId)).toThrow(/not pending/);
+    await expect(registry.approve(request.deviceId)).rejects.toThrow(/not pending/);
   });
 
-  it("keeps_its_data_across_restarts", () => {
-    const file = join(mkdtempSync(join(tmpdir(), "ctos-")), "registry.json");
-    const first = new DeviceRegistry(file);
-    const request = first.requestEnrollment(generateIdentity().publicKey, "Buddy");
-    expect(new DeviceRegistry(file).get(request.deviceId)?.model).toBe("Buddy");
+  it("keeps_its_data_across_restarts", async () => {
+    const database = new MemoryDatabase();
+    const first = await DeviceRegistry.load(database);
+    const request = await first.requestEnrollment(generateIdentity().publicKey, "Buddy");
+    expect((await DeviceRegistry.load(database)).get(request.deviceId)?.model).toBe("Buddy");
+  });
+
+  it("imports_the_devices_of_the_former_json_file_once", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "ctos-"));
+    writeFileSync(join(dataDir, "registry.json"), JSON.stringify([{ deviceId: "dev-1", name: "Old", model: "Buddy", publicKey: "k", status: "active", requestedAt: "2026-01-01T00:00:00.000Z" }]));
+    const database = new MemoryDatabase();
+    expect(await importRegistryFile(dataDir, database)).toBe(1);
+    expect(await importRegistryFile(dataDir, database)).toBe(0);
+    expect((await DeviceRegistry.load(database)).activePublicKey("dev-1")).toBe("k");
   });
 });
 
