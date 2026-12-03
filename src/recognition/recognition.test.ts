@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { MemoryDatabase } from "../db/database.js";
+import type { DeviceFrame } from "../fleet/fleet.js";
+import { FaceTemplates } from "./faceTemplates.js";
+import type { FaceFinder } from "./finder.js";
+import { match, MIN_SIMILARITY } from "./matcher.js";
+import { RecognitionService } from "./recognitionService.js";
+
+const ada = { personId: "ppl-aaaaaaaaaaaa", vectors: [[1, 0, 0], [0.8, 0.6, 0]] };
+const bob = { personId: "ppl-bbbbbbbbbbbb", vectors: [[0, 0, 1]] };
+
+describe("match", () => {
+  it("names_the_person_with_the_closest_picture", () => {
+    expect(match([0.6, 0.8, 0], [ada, bob])).toEqual({ personId: ada.personId, similarity: expect.closeTo(0.96) });
+  });
+  it("names_nobody_below_the_limit", () => {
+    expect(match([0, 1, 0], [bob])).toBeNull();
+    expect(match([MIN_SIMILARITY - 0.01, 0, 0], [ada])).toBeNull();
+  });
+  it("names_nobody_when_two_people_are_as_likely", () => {
+    expect(match([0.707, 0, 0.707], [{ personId: ada.personId, vectors: [[1, 0, 0]] }, bob])).toBeNull();
+  });
+});
+
+describe("RecognitionService", () => {
+  async function setUp(finder: FaceFinder) {
+    const templates = await FaceTemplates.load(new MemoryDatabase(), true);
+    const sent: DeviceFrame[] = [];
+    let isAsking = true;
+    const service = new RecognitionService(
+      { sendToDevice: (_id, frame) => sent.push(frame) > 0 },
+      { enrolledOn: () => [ada.personId], isAsking: () => isAsking },
+      templates, finder,
+    );
+    const picture = (personId?: string) => service.onPicturePart("dev-1", { ref: 7, personId, data: "AAAA", end: true });
+    return { templates, sent, picture, service, stopAsking: () => { isAsking = false; } };
+  }
+  const oneFace: FaceFinder = async () => [{ box: [0, 0, 1, 1], embedding: [1, 0, 0] }];
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+  it("keeps_signatures_only_once_the_enrolment_succeeded_and_then_recognises", async () => {
+    const { templates, sent, picture } = await setUp(oneFace);
+    picture(ada.personId);
+    expect(templates.of(ada.personId)).toBeUndefined();
+    await templates.keep("dev-1", ada.personId);
+    picture();
+    await settled();
+    expect(sent.at(-1)).toMatchObject({ type: "face.seen", payload: { ref: 7, faces: [{ personId: ada.personId, similarity: 1 }] } });
+  });
+  it("keeps_nothing_of_a_declined_or_unasked_enrolment", async () => {
+    const { templates, picture, stopAsking } = await setUp(oneFace);
+    picture(ada.personId);
+    templates.discard("dev-1");
+    await templates.keep("dev-1", ada.personId);
+    stopAsking();
+    picture(ada.personId);
+    await templates.keep("dev-1", ada.personId);
+    expect(templates.of(ada.personId)).toBeUndefined();
+  });
+  it("tells_the_device_to_look_for_itself_when_the_service_fails", async () => {
+    const { sent, picture } = await setUp(async () => { throw new Error("down"); });
+    picture();
+    await settled();
+    expect(sent.at(-1)).toMatchObject({ payload: { ref: 7, failed: true } });
+  });
+});

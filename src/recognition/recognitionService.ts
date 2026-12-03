@@ -1,0 +1,87 @@
+import { MAX_FACE_PICTURE_CHARS, type DeviceMessage } from "@ctos/contract/link";
+import type { FleetService } from "../fleet/fleet.js";
+import { log } from "../log.js";
+import type { PeopleService } from "../people/peopleService.js";
+import type { FaceTemplates } from "./faceTemplates.js";
+import type { FaceFinder, FoundFace } from "./finder.js";
+import { match, type Candidate } from "./matcher.js";
+
+type Part = Extract<DeviceMessage, { type: "face.picture" }>["payload"];
+
+/** A failing vision service is reported this often, not once per picture. */
+const FAILURE_LOG_MS = 60_000;
+
+/** Recognises the faces in pictures devices send. Pictures are neither stored nor logged. */
+export class RecognitionService {
+  private readonly arriving = new Map<string, { ref: number; data: string }>();
+  /** Devices whose last picture is still being looked at. */
+  private readonly looking = new Set<string>();
+  private failureLoggedAt = -Infinity;
+
+  constructor(
+    private readonly fleet: Pick<FleetService, "sendToDevice">,
+    private readonly people: Pick<PeopleService, "enrolledOn" | "isAsking">,
+    private readonly templates: FaceTemplates,
+    private readonly finder: FaceFinder | null,
+  ) {}
+
+  onPicturePart(deviceId: string, part: Part): void {
+    const before = this.arriving.get(deviceId);
+    const data = (before?.ref === part.ref ? before.data : "") + part.data;
+    if (data.length > MAX_FACE_PICTURE_CHARS) return void this.arriving.delete(deviceId);
+    if (!part.end) return void this.arriving.set(deviceId, { ref: part.ref, data });
+    this.arriving.delete(deviceId);
+    const picture = Buffer.from(data, "base64");
+    if (part.personId) this.learn(deviceId, part.personId, picture);
+    else void this.look(deviceId, part.ref, picture);
+  }
+
+  /** Only pictures for the question the device is showing are taken, a device cannot invent faces. */
+  private learn(deviceId: string, personId: string, picture: Buffer): void {
+    if (!this.finder || !this.people.isAsking(deviceId, personId)) return;
+    const vector = this.finder(picture)
+      .then((faces) => (faces.length === 1 ? faces[0]!.embedding : null))
+      .catch((error: unknown) => this.reportFailure(error));
+    this.templates.offer(deviceId, personId, vector);
+  }
+
+  private async look(deviceId: string, ref: number, picture: Buffer): Promise<void> {
+    if (!this.finder || this.looking.has(deviceId)) return this.answerFailed(deviceId, ref);
+    this.looking.add(deviceId);
+    try {
+      const found = await this.finder(picture);
+      const candidates = this.candidatesOn(deviceId);
+      const faces = found.map((face) => seen(face, candidates));
+      this.fleet.sendToDevice(deviceId, { type: "face.seen", payload: { ref, faces } });
+    } catch (error) {
+      this.reportFailure(error);
+      this.answerFailed(deviceId, ref);
+    } finally {
+      this.looking.delete(deviceId);
+    }
+  }
+
+  private candidatesOn(deviceId: string): Candidate[] {
+    return this.people.enrolledOn(deviceId).flatMap((personId) => {
+      const vectors = this.templates.of(personId);
+      return vectors ? [{ personId, vectors }] : [];
+    });
+  }
+
+  private answerFailed(deviceId: string, ref: number): void {
+    this.fleet.sendToDevice(deviceId, { type: "face.seen", payload: { ref, failed: true, faces: [] } });
+  }
+
+  private reportFailure(error: unknown): null {
+    if (Date.now() - this.failureLoggedAt >= FAILURE_LOG_MS) {
+      this.failureLoggedAt = Date.now();
+      log("recognition.failed", { cause: error instanceof Error ? error.message : String(error) });
+    }
+    return null;
+  }
+}
+
+function seen(face: FoundFace, candidates: Candidate[]) {
+  const found = match(face.embedding, candidates);
+  return { box: face.box, ...(found ? { personId: found.personId, similarity: Math.min(1, found.similarity) } : { similarity: 0 }) };
+}

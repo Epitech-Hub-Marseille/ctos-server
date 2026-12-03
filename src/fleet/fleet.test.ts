@@ -60,6 +60,21 @@ describe("FleetService", () => {
     expect(fleet.getDevice(deviceId)?.controller).toBeUndefined();
   });
 
+  it("reports_a_drive_as_movement_but_not_letting_go_of_the_pad", async () => {
+    const { fleet, deviceId } = await setup(60_000);
+    fleet.onCapabilities(deviceId, {
+      protocol: "buddy.v1", model: "Buddy",
+      actions: [{ name: "drive", label: "Drive", description: "", mode: "direct", params: [
+        { name: "linear", type: "number", required: true, description: "" }, { name: "angular", type: "number", required: true, description: "" }] }],
+    });
+    const kinds: string[] = [];
+    fleet.onActivity((activity) => kinds.push(activity.kind));
+    fleet.submit(deviceId, { action: "drive", params: { linear: 0, angular: 0 } }, alice);
+    expect(kinds).not.toContain("movement");
+    fleet.submit(deviceId, { action: "drive", params: { linear: 0.2, angular: 0 } }, alice);
+    expect(kinds).toContain("movement");
+  });
+
   it("closes_the_older_connection_when_a_device_reconnects", async () => {
     const { fleet, connection, deviceId } = await setup(60_000);
     fleet.attach(deviceId, { sendCommand: () => true, setController: vi.fn(), close: vi.fn() });

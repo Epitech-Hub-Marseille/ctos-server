@@ -31,6 +31,7 @@ const named = (name: string) => spoken(name) || "an operator";
 
 export const sentences = {
   override: (name: string, role: Role) => `${SYSTEM} Remote override engaged. ${TITLES[role]} ${named(name)} has taken control.`,
+  movement: (name: string) => `${SYSTEM} Remote override. ${named(name)} is moving this unit.`,
   observation: (name: string) => `${SYSTEM} Remote observation. ${named(name)} is now watching through this unit.`,
   enrolment: (requestedBy: string, person: string) =>
     `${SYSTEM} Identity enrolment requested by ${named(requestedBy)}. ${spoken(person)}, please read the screen.`,

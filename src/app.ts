@@ -50,7 +50,7 @@ const groupGrantRequest = z.object({
 });
 
 const SCREEN_IMAGE_PATH = /^\/api\/v1\/devices\/[^/]+\/screen-image\/?$/; // e.g. /api/v1/devices/dev-1/screen-image
-const SCREEN_IMAGE_BODY_LIMIT = "400kb"; // SERVER_MAX_IMAGE_BYTES in base64, with room for the JSON
+const SCREEN_IMAGE_BODY_LIMIT = "2900kb"; // SERVER_MAX_ANIMATION_BYTES in base64, with room for the JSON
 const screenImageRequest = z.object({ data: z.string().min(1) });
 const SOUND_UPLOAD_PATH = /^\/api\/v1\/sounds\/?$/;
 const SOUND_BODY_LIMIT = "1400kb"; // 30 seconds of PCM in base64, with room for the JSON

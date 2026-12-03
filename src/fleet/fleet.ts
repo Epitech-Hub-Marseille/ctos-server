@@ -11,6 +11,7 @@ import {
   type ServerMessage,
   type SessionUser,
   type TelemetrySample,
+  type ScreenSpec,
 } from "@ctos/contract";
 import type { DeviceMessage, ServerMessage as LinkMessage } from "@ctos/contract/link";
 import { HttpError } from "../auth/errors.js";
@@ -73,6 +74,8 @@ export type DeviceActivity = { deviceId: string } & (
   | { kind: "enrolment"; actor: string; subject: string }
   /** A direct action as it is sent, an order once the device carried it out. */
   | { kind: "command"; action: string; params: CommandRequest["params"] }
+  /** An operator sends the device driving, live or by an order. */
+  | { kind: "movement"; actor: string }
   /** An order the device could not carry out, with its label and the reason the device gave. */
   | { kind: "failure"; label: string; reason: string }
 );
@@ -96,6 +99,12 @@ interface HeldControl {
   /** Control is not released before these times, while a picture is shown or a clip plays. */
   imageUntil: number;
   clipUntil: number;
+}
+
+/** Whether a command sets the wheels going. A live drive at zero speed is the pad being let go. */
+function isMovement({ action, params }: CommandRequest): boolean {
+  if (action === "drive") return Number(params.linear) !== 0 || Number(params.angular) !== 0;
+  return action === "move_to";
 }
 
 /**
@@ -379,6 +388,8 @@ export class FleetService {
     const sent = live.connection.sendCommand({ commandId: record.id, action: request.action, params: request.params, direct: isDirect });
     if (!sent) throw new HttpError(409, "device_offline", `Device "${deviceId}" is not reachable`);
 
+    if (isMovement(request)) this.reportActivity({ kind: "movement", deviceId, actor: user.displayName });
+
     // Direct actions are applied but never recorded, see ADR 0001.
     if (isDirect) {
       this.reportActivity({ kind: "command", deviceId, action: request.action, params: request.params });
@@ -392,10 +403,10 @@ export class FleetService {
     return { ...record };
   }
 
-  /** Shows a JPEG on the screen of the device, which takes control. Throws HttpError. */
+  /** Shows a JPEG or GIF on the screen of the device, which takes control. Throws HttpError. */
   showImage(deviceId: string, data: string, user: CommandingUser): void {
-    const { live, maxImageBytes } = this.requireScreen(deviceId);
-    const parts = splitScreenImage(data, maxImageBytes);
+    const { live, screen } = this.requireScreen(deviceId);
+    const parts = splitScreenImage(data, screen);
     this.takeControl(deviceId, user); // before the picture, so the device accepts it and knows the sender
     if (!live.connection.setScreenImage(parts)) throw new HttpError(409, "device_offline", `Device "${deviceId}" is not reachable`);
     this.controllers.get(deviceId)!.imageUntil = Date.now() + SCREEN_IMAGE_HOLD_MS;
@@ -410,11 +421,11 @@ export class FleetService {
     log("screen.clear", { actor: user.username, deviceId });
   }
 
-  private requireScreen(deviceId: string): { live: LiveDevice; maxImageBytes: number } {
+  private requireScreen(deviceId: string): { live: LiveDevice; screen: ScreenSpec } {
     const live = this.requireLive(deviceId);
     const screen = this.capabilities(deviceId)?.screen;
     if (!screen) throw new HttpError(400, "invalid_command", "This device cannot show pictures");
-    return { live, maxImageBytes: screen.maxImageBytes };
+    return { live, screen };
   }
 
   /** Marks the user as in control of the device, until no command arrives for a while. */
