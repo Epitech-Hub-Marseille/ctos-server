@@ -6,7 +6,7 @@ import type { SessionService } from "../auth/session.js";
 import { HttpError } from "../auth/errors.js";
 import type { FleetService } from "../fleet/fleet.js";
 import { log } from "../log.js";
-import { VideoGate } from "./videoGate.js";
+import { MAX_BUFFERED_VIDEO_BYTES, VideoGate } from "./videoGate.js";
 
 const AUTH_TIMEOUT_MS = 10_000;
 const MAX_CONSOLE_MESSAGE_BYTES = 16 * 1024;
@@ -17,6 +17,7 @@ function deviceIdOf(message: ServerMessage): string | null {
     case "telemetry": return message.sample.deviceId;
     case "command.update": return message.command.deviceId;
     case "video.frame": return message.deviceId;
+    case "audio.frame": return message.deviceId;
     default: return null;
   }
 }
@@ -37,6 +38,11 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
       if (!user || !deviceId) return;
       if (message.type === "video.frame") {
         if (watching.has(deviceId) && videoGate.allows(deviceId, message.key, socket.bufferedAmount)) send(message);
+        return;
+      }
+      if (message.type === "audio.frame") {
+        // Same audience as the picture. A console that is behind loses sound rather than hearing it late.
+        if (watching.has(deviceId) && socket.bufferedAmount < MAX_BUFFERED_VIDEO_BYTES) send(message);
         return;
       }
       if (subscribed.has(deviceId)) send(message);
@@ -83,6 +89,15 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
         } catch (error) {
           const known = error instanceof HttpError ? error : null;
           send({ type: "error", error: { code: known?.code ?? "invalid_command", message: known?.message ?? "Cannot start video" } });
+        }
+      } else if (message.type === "audio.talk") {
+        try {
+          if (user.role === "viewer") throw new HttpError(403, "forbidden", "Your role cannot talk through a device");
+          fleet.talk(message.deviceId, message.data, user);
+        } catch (error) {
+          const known = error instanceof HttpError ? error : null;
+          if (!known) log("console.error", { error: String(error) });
+          send({ type: "error", error: { code: known?.code ?? "invalid_command", message: known?.message ?? "Cannot talk" } });
         }
       } else if (message.type === "command") {
         try {

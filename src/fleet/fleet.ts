@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   validateCommand,
+  type AudioSpec,
   type Capabilities,
   type CommandRecord,
   type CommandRequest,
@@ -13,8 +14,10 @@ import {
 } from "@ctos/contract";
 import type { DeviceMessage } from "@ctos/contract/link";
 import { HttpError } from "../auth/errors.js";
+import { isAudioData, splitClip } from "../audio/pcm.js";
 import { log } from "../log.js";
 import { H264Assembler } from "./h264Assembler.js";
+import { SlidingWindowLimiter } from "./limiter.js";
 import { splitScreenImage } from "./screenImage.js";
 import type { DeviceRegistry } from "./registry.js";
 
@@ -25,6 +28,8 @@ const MAX_CONTROLLER_NAME = 64;
 /** A picture on the screen keeps control, but not for ever: its sender may have walked away. */
 const SCREEN_IMAGE_HOLD_MS = 10 * 60_000;
 const MAX_CONNECTION_EVENTS = 20;
+/** Sound travels in pieces of about 100 ms, so this leaves room for a burst after a network stall. */
+const MAX_AUDIO_PIECES_PER_SECOND = 30;
 const DEFAULT_ORDER_TIMEOUT_MS = 30_000;
 const MAX_JPEG_FPS = 10;
 const MAX_H264_FPS = 30;
@@ -42,6 +47,10 @@ export interface DeviceConnection {
   setVideo(streaming: boolean, fps: number): boolean;
   /** Sends a picture for the screen in parts, or removes it when parts is null. */
   setScreenImage(parts: string[] | null): boolean;
+  /** Sends a piece of live speech. */
+  sendSpeech(data: string): boolean;
+  /** Sends a clip to play in parts, or stops all playback when parts is null. */
+  setClip(parts: string[] | null): boolean;
   sendCommand(payload: { commandId: string; action: string; params: CommandRequest["params"]; direct: boolean }): boolean;
   close(code: number): void;
 }
@@ -64,6 +73,14 @@ export interface Controller {
 
 type CommandingUser = Pick<SessionUser, "username" | "displayName" | "role">;
 
+interface HeldControl {
+  controller: Controller;
+  idleTimer: NodeJS.Timeout;
+  /** Control is not released before these times, while a picture is shown or a clip plays. */
+  imageUntil: number;
+  clipUntil: number;
+}
+
 /**
  * Live state of the fleet: who is connected, command history and fan-out to the console.
  * Enrollment data lives in the registry, everything here is rebuilt as devices reconnect.
@@ -79,7 +96,9 @@ export class FleetService {
 
   private readonly connectionLogs = new Map<string, ConnectionEvent[]>();
 
-  private readonly controllers = new Map<string, { controller: Controller; idleTimer: NodeJS.Timeout; imageUntil: number }>();
+  private readonly controllers = new Map<string, HeldControl>();
+  private readonly heardPieces = new SlidingWindowLimiter(MAX_AUDIO_PIECES_PER_SECOND, 1000);
+  private readonly spokenPieces = new SlidingWindowLimiter(MAX_AUDIO_PIECES_PER_SECOND, 1000);
 
   constructor(
     private readonly registry: DeviceRegistry,
@@ -103,8 +122,8 @@ export class FleetService {
   capabilities(deviceId: string): Capabilities | null {
     const record = this.registry.get(deviceId);
     if (!record || record.status !== "active" || !record.actions) return null;
-    const { actions, video, screen } = record;
-    return { deviceId, protocol: record.protocol ?? "unknown", actions, video, screen };
+    const { actions, video, screen, audio } = record;
+    return { deviceId, protocol: record.protocol ?? "unknown", actions, video, screen, audio };
   }
 
   commandsFor(deviceId: string): CommandRecord[] {
@@ -131,7 +150,7 @@ export class FleetService {
     this.assemblers.delete(deviceId); // a half received picture will never be completed
     this.recordConnection(deviceId, false);
     const held = this.controllers.get(deviceId);
-    if (held) held.imageUntil = 0; // the device lost the picture with the connection
+    if (held) held.imageUntil = held.clipUntil = 0; // the device lost the picture and clip with the connection
     this.failOpenCommands(deviceId, "The device disconnected");
     this.publishStatus(deviceId);
   }
@@ -141,7 +160,7 @@ export class FleetService {
   }
 
   onCapabilities(deviceId: string, report: Payload<"capabilities.report">): void {
-    this.registry.saveCapabilities(deviceId, report.protocol, report.actions, report.video, report.screen).catch((error: unknown) => {
+    this.registry.saveCapabilities(deviceId, report).catch((error: unknown) => {
       log("database.error", { deviceId, cause: error instanceof Error ? error.message : String(error) });
     });
     this.publishStatus(deviceId);
@@ -214,6 +233,54 @@ export class FleetService {
     return Math.min(limit, this.capabilities(deviceId)?.video?.maxFps ?? limit);
   }
 
+  /** What the microphone of a watched device hears goes to the consoles watching it. */
+  onAudioFrame(deviceId: string, frame: Payload<"audio.frame">): void {
+    if (!this.watchers.get(deviceId)?.size || !this.capabilities(deviceId)?.audio) return;
+    if (!this.heardPieces.allow(deviceId)) return;
+    this.publish({ type: "audio.frame", deviceId, data: frame.data });
+  }
+
+  /** Plays a piece of the operator's speech on the device, which takes control. Throws HttpError. */
+  talk(deviceId: string, data: unknown, user: CommandingUser): void {
+    const { live } = this.requireAudio(deviceId);
+    if (!isAudioData(data)) throw new HttpError(400, "invalid_command", "Speech must be base64 PCM");
+    if (!this.spokenPieces.allow(deviceId)) return; // late pieces are worth less than a short gap
+    if (!this.controllers.has(deviceId)) log("audio.talk", { actor: user.username, deviceId });
+    this.takeControl(deviceId, user);
+    if (!live.connection.sendSpeech(data)) throw new HttpError(409, "device_offline", `Device "${deviceId}" is not reachable`);
+  }
+
+  /** Plays a soundboard clip on the device, which takes control. Throws HttpError. */
+  playClip(deviceId: string, clip: { id: string; data: string; durationMs: number }, user: CommandingUser): void {
+    const { live, audio } = this.requireAudio(deviceId);
+    const parts = splitClip(clip.data, audio);
+    this.takeControl(deviceId, user);
+    if (!live.connection.setClip(parts)) throw new HttpError(409, "device_offline", `Device "${deviceId}" is not reachable`);
+    this.controllers.get(deviceId)!.clipUntil = Date.now() + clip.durationMs;
+    log("audio.clip", { actor: user.username, deviceId, soundId: clip.id });
+  }
+
+  stopAudio(deviceId: string, user: CommandingUser): void {
+    const { live } = this.requireAudio(deviceId);
+    this.takeControl(deviceId, user);
+    if (!live.connection.setClip(null)) throw new HttpError(409, "device_offline", `Device "${deviceId}" is not reachable`);
+    this.controllers.get(deviceId)!.clipUntil = 0;
+  }
+
+  private requireAudio(deviceId: string): { live: LiveDevice; audio: AudioSpec } {
+    const live = this.requireLive(deviceId);
+    const audio = this.capabilities(deviceId)?.audio;
+    if (!audio) throw new HttpError(400, "invalid_command", "This device has no microphone and speaker");
+    return { live, audio };
+  }
+
+  private requireLive(deviceId: string): LiveDevice {
+    if (!this.getDevice(deviceId)) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
+    const live = this.live.get(deviceId);
+    if (!live) throw new HttpError(409, "device_offline", `Device "${deviceId}" is offline`);
+    return live;
+  }
+
   onTelemetry(deviceId: string, telemetry: Payload<"telemetry">): void {
     const live = this.live.get(deviceId);
     if (!live) return;
@@ -278,9 +345,7 @@ export class FleetService {
   }
 
   private requireScreen(deviceId: string): { live: LiveDevice; maxImageBytes: number } {
-    if (!this.getDevice(deviceId)) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
-    const live = this.live.get(deviceId);
-    if (!live) throw new HttpError(409, "device_offline", `Device "${deviceId}" is offline`);
+    const live = this.requireLive(deviceId);
     const screen = this.capabilities(deviceId)?.screen;
     if (!screen) throw new HttpError(400, "invalid_command", "This device cannot show pictures");
     return { live, maxImageBytes: screen.maxImageBytes };
@@ -294,7 +359,8 @@ export class FleetService {
     const isSameController = held?.controller.userName === controller.userName && held.controller.role === controller.role;
     // The device drops the picture when somebody else takes over, so it no longer holds control.
     const imageUntil = isSameController ? held!.imageUntil : 0;
-    this.controllers.set(deviceId, { controller, idleTimer: this.startIdleTimer(deviceId), imageUntil });
+    const clipUntil = isSameController ? held!.clipUntil : 0;
+    this.controllers.set(deviceId, { controller, idleTimer: this.startIdleTimer(deviceId), imageUntil, clipUntil });
     if (isSameController) return;
     log("control.taken", { actor: user.username, deviceId });
     this.live.get(deviceId)?.connection.setController(controller);
@@ -309,7 +375,7 @@ export class FleetService {
     if (!held) return;
     // A long order is still the operator acting on the robot.
     const isBusy = this.commandsFor(deviceId).some((record) => record.status === "accepted" || record.status === "running");
-    if (isBusy || Date.now() < held.imageUntil) {
+    if (isBusy || Date.now() < Math.max(held.imageUntil, held.clipUntil)) {
       held.idleTimer = this.startIdleTimer(deviceId);
       return;
     }

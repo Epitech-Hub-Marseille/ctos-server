@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { createApp } from "./app.js";
+import { SoundStore } from "./audio/soundStore.js";
 import { EntraAuthenticator } from "./auth/entra.js";
 import { GroupStore } from "./auth/groupStore.js";
 import { LdapAuthenticator } from "./auth/ldap.js";
@@ -27,6 +28,7 @@ export async function createRuntime(config: Config, database: Database) {
   const fleet = new FleetService(registry);
   const defaultGroups = { ldap: config.ldapGroups, entra: config.entraGroups };
   const groups = await GroupStore.load(database, defaultGroups);
+  const sounds = await SoundStore.load(database);
   const localUsers = parseLocalUsers(config.localUsers);
   const accounts = new LocalAccounts(database.collection<LocalAccount>("accounts"));
   const temporaryPasswords = await accounts.synchronize(localUsers);
@@ -37,6 +39,7 @@ export async function createRuntime(config: Config, database: Database) {
     fleet,
     registry,
     groups,
+    sounds,
     local: localUsers.length > 0 ? accounts : null,
     ldap: config.ldap && { authenticator: new LdapAuthenticator(config.ldap, () => groups.roleGroups("ldap")), name: config.ldap.name },
     entra: config.entra && { authenticator: new EntraAuthenticator(config.entra, () => groups.roleGroups("entra")), name: config.entra.name },

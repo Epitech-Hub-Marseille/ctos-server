@@ -34,7 +34,12 @@ async function waitFor<T>(check: () => T | undefined | false, timeoutMs = 5000):
 }
 
 /** Enrolls a device, approves it as admin and connects it. Returns the live client and the device id. */
-async function connectDevice(onCommand: DeviceLinkOptions["onCommand"] = () => undefined, onController?: DeviceLinkOptions["onController"]) {
+async function connectDevice(
+  onCommand: DeviceLinkOptions["onCommand"] = () => undefined,
+  onController?: DeviceLinkOptions["onController"],
+  extras: Partial<Pick<DeviceLinkOptions["report"], "video" | "audio"> & Pick<DeviceLinkOptions, "onVideo" | "onAudio">> = {},
+) {
+  const { video, audio, ...handlers } = extras;
   const identity = generateIdentity();
   const enrolled = await (await api("/enroll", undefined, { method: "POST", body: JSON.stringify({ publicKey: identity.publicKey, model: "Buddy" }) })).json() as { deviceId: string };
   await api(`/admin/enrollments/${enrolled.deviceId}/approve`, tokens.admin, { method: "POST", body: "{}" });
@@ -44,7 +49,8 @@ async function connectDevice(onCommand: DeviceLinkOptions["onCommand"] = () => u
     deviceId: enrolled.deviceId,
     devicePrivateKey: identity.privateKey,
     serverPublicKey: runtime.identity.publicKey,
-    report: { protocol: "buddy.v1", model: "Buddy", actions },
+    report: { protocol: "buddy.v1", model: "Buddy", actions, video, audio },
+    ...handlers,
     onCommand,
     onController,
     onStateChange: (state) => states.push(state),
@@ -408,5 +414,69 @@ describe("rate limits", () => {
     limited.server.closeAllConnections();
     limited.server.close();
     expect(statuses).toEqual([202, 202, 429]);
+  });
+});
+
+describe("sound", () => {
+  const clip = Buffer.alloc(64_000).toString("base64"); // two seconds
+
+  /** A device with a microphone and speaker, collecting what it is asked to play. */
+  async function connectAudioDevice() {
+    const heard: string[] = [];
+    const device = await connectDevice(undefined, undefined, {
+      video: { codec: "h264", maxFps: 30, width: 1280, height: 960 },
+      audio: { sampleRate: 16_000, maxClipSeconds: 30 },
+      onVideo: () => undefined,
+      onAudio: (message) => heard.push(message.type),
+    });
+    return { ...device, heard };
+  }
+
+  async function openConsole(token: string) {
+    const socket = new WebSocket(`${base.replace("http", "ws")}/api/ws/v1`);
+    const messages: ServerMessage[] = [];
+    socket.on("message", (raw) => messages.push(JSON.parse(raw.toString()) as ServerMessage));
+    await new Promise((resolve) => socket.once("open", resolve));
+    socket.send(JSON.stringify({ type: "auth", token }));
+    await waitFor(() => messages.some((message) => message.type === "auth.ok"));
+    stopClients.push(() => socket.close());
+    return { socket, messages };
+  }
+
+  it("lets_an_operator_store_a_clip_and_play_it_on_a_device", async () => {
+    const { deviceId, heard } = await connectAudioDevice();
+    const created = await api("/sounds", tokens.operator, { method: "POST", body: JSON.stringify({ name: "Chime", data: clip }) });
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    expect((await api(`/devices/${deviceId}/sounds/${id}/play`, tokens.operator, { method: "POST" })).status).toBe(204);
+    expect((await api(`/devices/${deviceId}/audio`, tokens.operator, { method: "DELETE" })).status).toBe(204);
+    await waitFor(() => heard.includes("audio.stop"));
+    expect(heard).toEqual(["audio.clip", "audio.clip", "audio.stop"]);
+  });
+
+  it("keeps_viewers_from_adding_or_playing_sounds", async () => {
+    const { deviceId } = await connectAudioDevice();
+    expect((await api("/sounds", tokens.viewer, { method: "POST", body: JSON.stringify({ name: "x", data: clip }) })).status).toBe(403);
+    expect((await api(`/devices/${deviceId}/sounds/snd-1/play`, tokens.viewer, { method: "POST" })).status).toBe(403);
+  });
+
+  it("carries_the_microphone_only_to_a_console_that_watches_and_speech_back", async () => {
+    const { client, deviceId, heard } = await connectAudioDevice();
+    const watching = await openConsole(tokens.operator);
+    const idle = await openConsole(tokens.operator);
+    idle.socket.send(JSON.stringify({ type: "subscribe", deviceIds: [deviceId] }));
+    watching.socket.send(JSON.stringify({ type: "video.watch", deviceId }));
+    watching.socket.send(JSON.stringify({ type: "audio.talk", deviceId, data: "AAAA" }));
+    await waitFor(() => heard.includes("audio.talk"));
+    client.sendAudioFrame(Buffer.alloc(3200));
+    await waitFor(() => watching.messages.some((message) => message.type === "audio.frame"));
+    expect(idle.messages.some((message) => message.type === "audio.frame")).toBe(false);
+  });
+
+  it("refuses_speech_from_a_viewer", async () => {
+    const { deviceId } = await connectAudioDevice();
+    const viewer = await openConsole(tokens.viewer);
+    viewer.socket.send(JSON.stringify({ type: "audio.talk", deviceId, data: "AAAA" }));
+    await waitFor(() => viewer.messages.some((message) => message.type === "error" && message.error.code === "forbidden"));
   });
 });

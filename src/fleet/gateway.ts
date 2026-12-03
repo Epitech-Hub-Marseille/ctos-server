@@ -24,7 +24,9 @@ export function clientAddress(request: IncomingMessage, trustProxyHops: number):
 }
 
 type DeviceFrame = {
-  type: "session.ready" | "command" | "video.start" | "video.stop" | "session.controller" | "screen.image" | "screen.clear";
+  type:
+    | "session.ready" | "command" | "video.start" | "video.stop" | "session.controller" | "screen.image" | "screen.clear"
+    | "audio.talk" | "audio.clip" | "audio.stop";
   payload: unknown;
 };
 
@@ -100,6 +102,15 @@ class DeviceSession implements DeviceConnection {
     return parts.every((data, index) => this.sendFrame({ type: "screen.image", payload: { data, end: index === parts.length - 1 } }));
   }
 
+  sendSpeech(data: string): boolean {
+    return this.sendFrame({ type: "audio.talk", payload: { data } });
+  }
+
+  setClip(parts: string[] | null): boolean {
+    if (!parts) return this.sendFrame({ type: "audio.stop", payload: {} });
+    return parts.every((data, index) => this.sendFrame({ type: "audio.clip", payload: { data, end: index === parts.length - 1 } }));
+  }
+
   close(code: number): void {
     this.socket.close(code);
   }
@@ -151,6 +162,7 @@ class DeviceSession implements DeviceConnection {
     if (message.type === "capabilities.report") this.fleet.onCapabilities(deviceId, message.payload);
     else if (message.type === "telemetry") this.fleet.onTelemetry(deviceId, this.withRoundTrip(message.payload));
     else if (message.type === "video.frame") this.fleet.onVideoFrame(deviceId, message.payload);
+    else if (message.type === "audio.frame") this.fleet.onAudioFrame(deviceId, message.payload);
     else this.fleet.onCommandResult(deviceId, message.payload);
   }
 
