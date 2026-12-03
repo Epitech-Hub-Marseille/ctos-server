@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { DeviceLinkClient, generateIdentity, type DeviceLinkOptions } from "@ctos/contract/link";
-import type { CommandRecord, ServerMessage, SessionUser } from "@ctos/contract";
+import type { CommandRecord, Person, ServerMessage, SessionUser } from "@ctos/contract";
 import WebSocket from "ws";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "./config.js";
@@ -37,9 +37,11 @@ async function waitFor<T>(check: () => T | undefined | false, timeoutMs = 5000):
 async function connectDevice(
   onCommand: DeviceLinkOptions["onCommand"] = () => undefined,
   onController?: DeviceLinkOptions["onController"],
-  extras: Partial<Pick<DeviceLinkOptions["report"], "video" | "audio"> & Pick<DeviceLinkOptions, "onVideo" | "onAudio">> = {},
+  extras: Partial<
+    Pick<DeviceLinkOptions["report"], "video" | "audio" | "people" | "phone"> & Pick<DeviceLinkOptions, "onVideo" | "onAudio" | "onSettings">
+  > = {},
 ) {
-  const { video, audio, ...handlers } = extras;
+  const { video, audio, people, phone, ...handlers } = extras;
   const identity = generateIdentity();
   const enrolled = await (await api("/enroll", undefined, { method: "POST", body: JSON.stringify({ publicKey: identity.publicKey, model: "Buddy" }) })).json() as { deviceId: string };
   await api(`/admin/enrollments/${enrolled.deviceId}/approve`, tokens.admin, { method: "POST", body: "{}" });
@@ -49,7 +51,7 @@ async function connectDevice(
     deviceId: enrolled.deviceId,
     devicePrivateKey: identity.privateKey,
     serverPublicKey: runtime.identity.publicKey,
-    report: { protocol: "buddy.v1", model: "Buddy", actions, video, audio },
+    report: { protocol: "buddy.v1", model: "Buddy", actions, video, audio, people, phone },
     ...handlers,
     onCommand,
     onController,
@@ -478,5 +480,93 @@ describe("sound", () => {
     const viewer = await openConsole(tokens.viewer);
     viewer.socket.send(JSON.stringify({ type: "audio.talk", deviceId, data: "AAAA" }));
     await waitFor(() => viewer.messages.some((message) => message.type === "error" && message.error.code === "forbidden"));
+  });
+});
+
+type Settings = Parameters<NonNullable<DeviceLinkOptions["onSettings"]>>[0];
+
+/** A device that can enrol people and be called, collecting what the server tells it. */
+async function connectSmartDevice() {
+  const received: Settings[] = [];
+  const device = await connectDevice(undefined, undefined, {
+    people: { maxPeople: 200 },
+    phone: { transport: "udp" },
+    onSettings: (message) => received.push(message),
+  });
+  const latest = <T extends Settings["type"]>(type: T) =>
+    received.filter((message) => message.type === type).at(-1) as Extract<Settings, { type: T }> | undefined;
+  return { ...device, latest };
+}
+
+describe("people", () => {
+  const addPerson = (deviceId: string, token = tokens.admin) =>
+    api("/people", token, { method: "POST", body: JSON.stringify({ name: "Camille", role: "normal", deviceId }) });
+  const listPeople = async () => (await (await api("/people", tokens.operator)).json()) as Person[];
+
+  it("enrols_a_person_only_after_the_device_says_they_accepted_and_deletes_them_everywhere", async () => {
+    const { client, deviceId, latest } = await connectSmartDevice();
+    const created = (await (await addPerson(deviceId)).json()) as Person;
+    expect(created.status).toBe("pending");
+    await waitFor(() => latest("people.enrol"));
+
+    client.sendEnrolment({ personId: created.id, outcome: "accepted", photo: "/9j/AAAA" });
+    await waitFor(() => latest("people.sync")?.payload.people.length === 1);
+    const enrolled = (await listPeople()).find((person) => person.id === created.id)!;
+    expect(enrolled).toMatchObject({ status: "enrolled", photo: "/9j/AAAA", deviceIds: [deviceId] });
+    const months = (Date.parse(enrolled.expiresAt!) - Date.parse(enrolled.consentedAt!)) / (30 * 24 * 3600_000);
+    expect(months).toBeGreaterThan(11.5);
+
+    expect((await api(`/people/${created.id}`, tokens.admin, { method: "DELETE" })).status).toBe(204);
+    await waitFor(() => latest("people.sync")?.payload.people.length === 0);
+    expect((await listPeople()).some((person) => person.id === created.id)).toBe(false);
+  });
+
+  it("keeps_nothing_about_a_person_who_declines", async () => {
+    const { client, deviceId, latest } = await connectSmartDevice();
+    const created = (await (await addPerson(deviceId)).json()) as Person;
+    await waitFor(() => latest("people.enrol"));
+    client.sendEnrolment({ personId: created.id, outcome: "declined" });
+    await waitFor(() => latest("people.sync"));
+    expect((await listPeople()).some((person) => person.id === created.id)).toBe(false);
+  });
+
+  it("ignores_an_acceptance_nobody_asked_for", async () => {
+    const { client, deviceId, latest } = await connectSmartDevice();
+    const syncs = () => latest("people.sync");
+    await waitFor(syncs);
+    client.sendEnrolment({ personId: "ppl-000000000000", outcome: "accepted" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await listPeople()).some((person) => person.deviceIds.includes(deviceId))).toBe(false);
+  });
+
+  it("is_managed_by_admins_and_hidden_from_viewers", async () => {
+    const { deviceId } = await connectSmartDevice();
+    expect((await addPerson(deviceId, tokens.operator)).status).toBe(403);
+    expect((await api("/people", tokens.viewer)).status).toBe(403);
+  });
+});
+
+describe("phone accounts", () => {
+  const account = { server: "pbx.local", port: 5060, username: "6001", answerAfterSeconds: 5 };
+
+  it("sends_the_account_to_the_device_and_never_returns_the_password", async () => {
+    const { deviceId, latest } = await connectSmartDevice();
+    const saved = await api(`/devices/${deviceId}/phone`, tokens.admin, { method: "PUT", body: JSON.stringify({ ...account, password: "s3cret" }) });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual(account);
+    await waitFor(() => latest("phone.configure")?.payload.account?.password === "s3cret");
+
+    // Saving again without a password keeps the stored one.
+    await api(`/devices/${deviceId}/phone`, tokens.admin, { method: "PUT", body: JSON.stringify({ ...account, answerAfterSeconds: 9 }) });
+    await waitFor(() => latest("phone.configure")?.payload.account?.answerAfterSeconds === 9);
+    expect(latest("phone.configure")!.payload.account!.password).toBe("s3cret");
+
+    expect((await api(`/devices/${deviceId}/phone`, tokens.admin, { method: "DELETE" })).status).toBe(204);
+    await waitFor(() => latest("phone.configure")?.payload.account === null);
+  });
+
+  it("is_for_admins_only", async () => {
+    const { deviceId } = await connectSmartDevice();
+    expect((await api(`/devices/${deviceId}/phone`, tokens.operator)).status).toBe(403);
   });
 });

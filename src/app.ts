@@ -15,6 +15,9 @@ import type { SoundStore } from "./audio/soundStore.js";
 import { TicketStore } from "./auth/tickets.js";
 import type { FleetService } from "./fleet/fleet.js";
 import type { DeviceRegistry } from "./fleet/registry.js";
+import type { AnnouncementService } from "./announce/announcementService.js";
+import type { PeopleService } from "./people/peopleService.js";
+import type { PhoneService } from "./phone/phoneService.js";
 import { log } from "./log.js";
 
 export interface AppDependencies {
@@ -23,6 +26,9 @@ export interface AppDependencies {
   registry: DeviceRegistry;
   groups: GroupStore;
   sounds: SoundStore;
+  people: PeopleService;
+  announcements: AnnouncementService;
+  phones: PhoneService;
   local: LocalAccounts | null;
   ldap: { authenticator: LdapAuthenticator; name: string } | null;
   entra: { authenticator: EntraAuthenticator; name: string } | null;
@@ -48,6 +54,24 @@ const SCREEN_IMAGE_BODY_LIMIT = "400kb"; // SERVER_MAX_IMAGE_BYTES in base64, wi
 const screenImageRequest = z.object({ data: z.string().min(1) });
 const SOUND_UPLOAD_PATH = /^\/api\/v1\/sounds\/?$/;
 const SOUND_BODY_LIMIT = "1400kb"; // 30 seconds of PCM in base64, with room for the JSON
+const personRequest = z.object({
+  name: z.string().trim().min(1).max(64),
+  role: z.enum(["admin", "operator", "normal"]),
+  deviceId: z.string().min(1),
+});
+const announcementRequest = z.object({
+  kind: z.enum(["door_override", "lockdown", "system_override", "security_alert"]),
+  subject: z.string().trim().max(80).optional(),
+  deviceId: z.string().min(1).optional(),
+});
+const typedSpeechRequest = z.object({ text: z.string().trim().min(1).max(300) });
+const phoneRequest = z.object({
+  server: z.string().trim(),
+  port: z.number().int(),
+  username: z.string().trim(),
+  password: z.string().optional(),
+  answerAfterSeconds: z.number().int(),
+});
 const soundUpload = z.object({ name: z.string().trim().min(1).max(40), data: z.string().min(1) });
 
 const asyncHandler = (handler: (req: Request, res: Response) => Promise<void> | void): RequestHandler =>
@@ -266,6 +290,47 @@ export function createApp(deps: AppDependencies) {
     deps.fleet.stopAudio(String(req.params.deviceId), user(res));
     res.sendStatus(204);
   });
+
+  api.delete("/devices/:deviceId/control", guard("operator"), (req, res) => {
+    deps.fleet.releaseControl(String(req.params.deviceId), user(res));
+    res.sendStatus(204);
+  });
+  api.post("/devices/:deviceId/announcement", guard("operator"), (req, res) => {
+    deps.announcements.speak(String(req.params.deviceId), typedSpeechRequest.parse(req.body).text, user(res));
+    res.sendStatus(204);
+  });
+
+  // Overrides of other systems, announced aloud by devices
+  api.post("/announcements", guard("operator"), (req, res) => {
+    res.json({ devices: deps.announcements.announce(announcementRequest.parse(req.body), user(res)) });
+  });
+
+  // People who consented to be recognised
+  api.get("/people", guard("operator"), (_req, res) => void res.json(deps.people.list()));
+  api.post("/people", guard("admin"), asyncHandler(async (req, res) => {
+    res.status(201).json(await deps.people.request(personRequest.parse(req.body), user(res)));
+  }));
+  api.post("/people/:personId/enrol", guard("admin"), (req, res) => {
+    const { deviceId } = z.object({ deviceId: z.string().min(1) }).parse(req.body);
+    deps.people.requestAgain(String(req.params.personId), deviceId, user(res));
+    res.status(202).end();
+  });
+  api.delete("/people/:personId", guard("admin"), asyncHandler(async (req, res) => {
+    await deps.people.remove(String(req.params.personId), user(res).username);
+    res.sendStatus(204);
+  }));
+
+  // Phone accounts
+  api.get("/devices/:deviceId/phone", guard("admin"), asyncHandler(async (req, res) => {
+    res.json(await deps.phones.get(String(req.params.deviceId)));
+  }));
+  api.put("/devices/:deviceId/phone", guard("admin"), asyncHandler(async (req, res) => {
+    res.json(await deps.phones.set(String(req.params.deviceId), phoneRequest.parse(req.body), user(res).username));
+  }));
+  api.delete("/devices/:deviceId/phone", guard("admin"), asyncHandler(async (req, res) => {
+    await deps.phones.remove(String(req.params.deviceId), user(res).username);
+    res.sendStatus(204);
+  }));
 
   // Administration
   api.get("/admin/enrollments", guard("admin"), (_req, res) => {

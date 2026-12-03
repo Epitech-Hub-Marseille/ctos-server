@@ -12,7 +12,7 @@ import {
   type SessionUser,
   type TelemetrySample,
 } from "@ctos/contract";
-import type { DeviceMessage } from "@ctos/contract/link";
+import type { DeviceMessage, ServerMessage as LinkMessage } from "@ctos/contract/link";
 import { HttpError } from "../auth/errors.js";
 import { isAudioData, splitClip } from "../audio/pcm.js";
 import { log } from "../log.js";
@@ -39,6 +39,9 @@ const JPEG_BASE64_PREFIX = "/9j/"; // base64 of the JPEG signature FF D8 FF
 const REPLACED_CLOSE_CODE = 4409;
 const REVOKED_CLOSE_CODE = 4403;
 
+/** A frame of the device link, without the envelope the connection adds. */
+export type DeviceFrame = LinkMessage extends infer M ? (M extends LinkMessage ? Pick<M, "type" | "payload"> : never) : never;
+
 /** What the fleet needs from a connected device, so it does not depend on WebSocket details. */
 export interface DeviceConnection {
   /** Tells the device who is in control, or that control ended. */
@@ -52,6 +55,7 @@ export interface DeviceConnection {
   /** Sends a clip to play in parts, or stops all playback when parts is null. */
   setClip(parts: string[] | null): boolean;
   sendCommand(payload: { commandId: string; action: string; params: CommandRequest["params"]; direct: boolean }): boolean;
+  sendFrame(frame: DeviceFrame): boolean;
   close(code: number): void;
 }
 
@@ -60,6 +64,18 @@ interface LiveDevice {
   batteryPercent: number;
   lastSeen: string;
 }
+
+/** Something that overrides a device, for features that react to it. */
+export type DeviceActivity = { deviceId: string } & (
+  | { kind: "override"; actor: string; role: Role }
+  | { kind: "released"; actor: string }
+  | { kind: "observation"; actor: string }
+  | { kind: "enrolment"; actor: string; subject: string }
+  /** A direct action as it is sent, an order once the device carried it out. */
+  | { kind: "command"; action: string; params: CommandRequest["params"] }
+  /** An order the device could not carry out, with its label and the reason the device gave. */
+  | { kind: "failure"; label: string; reason: string }
+);
 
 type Listener = (message: ServerMessage) => void;
 type Payload<T extends DeviceMessage["type"]> = Extract<DeviceMessage, { type: T }>["payload"];
@@ -75,6 +91,7 @@ type CommandingUser = Pick<SessionUser, "username" | "displayName" | "role">;
 
 interface HeldControl {
   controller: Controller;
+  username: string;
   idleTimer: NodeJS.Timeout;
   /** Control is not released before these times, while a picture is shown or a clip plays. */
   imageUntil: number;
@@ -90,6 +107,8 @@ export class FleetService {
   private readonly commands = new Map<string, CommandRecord[]>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly listeners = new Set<Listener>();
+  private readonly readyListeners: Array<(deviceId: string) => void> = [];
+  private readonly activityListeners: Array<(activity: DeviceActivity) => void> = [];
   private readonly watchers = new Map<string, Set<string>>();
   private readonly lastFrameAt = new Map<string, number>();
   private readonly assemblers = new Map<string, H264Assembler>();
@@ -111,6 +130,41 @@ export class FleetService {
     return () => this.listeners.delete(listener);
   }
 
+  /** Runs each time a device has connected and said what it can do. */
+  onDeviceReady(listener: (deviceId: string) => void): void {
+    this.readyListeners.push(listener);
+  }
+
+  onActivity(listener: (activity: DeviceActivity) => void): void {
+    this.activityListeners.push(listener);
+  }
+
+  reportActivity(activity: DeviceActivity): void {
+    this.activityListeners.forEach((listener) => listener(activity));
+  }
+
+  canAnnounce(deviceId: string): boolean {
+    return this.live.has(deviceId) && this.capabilities(deviceId)?.audio?.announcements === true;
+  }
+
+  /** Plays a spoken announcement on the device. Takes no control. */
+  sendAnnouncement(deviceId: string, sound: string): void {
+    const audio = this.capabilities(deviceId)?.audio;
+    if (!audio || !this.canAnnounce(deviceId)) return;
+    const parts = splitClip(sound, audio);
+    parts.forEach((data, index) => this.sendToDevice(deviceId, { type: "audio.announce", payload: { data, end: index === parts.length - 1 } }));
+  }
+
+  /** For features that keep their own state. Returns false when the device is not connected. */
+  sendToDevice(deviceId: string, frame: DeviceFrame): boolean {
+    return this.live.get(deviceId)?.connection.sendFrame(frame) ?? false;
+  }
+
+  /** Passes a message of another feature on to the consoles. */
+  announce(message: ServerMessage): void {
+    this.publish(message);
+  }
+
   listDevices(): Device[] {
     return this.registry.list().filter((record) => record.status === "active").map((record) => this.toDevice(record.deviceId)!);
   }
@@ -122,8 +176,8 @@ export class FleetService {
   capabilities(deviceId: string): Capabilities | null {
     const record = this.registry.get(deviceId);
     if (!record || record.status !== "active" || !record.actions) return null;
-    const { actions, video, screen, audio } = record;
-    return { deviceId, protocol: record.protocol ?? "unknown", actions, video, screen, audio };
+    const { actions, video, screen, audio, people, phone } = record;
+    return { deviceId, protocol: record.protocol ?? "unknown", actions, video, screen, audio, people, phone };
   }
 
   commandsFor(deviceId: string): CommandRecord[] {
@@ -165,13 +219,14 @@ export class FleetService {
     });
     this.publishStatus(deviceId);
     if (this.watchers.get(deviceId)?.size) this.live.get(deviceId)?.connection.setVideo(true, this.videoFps(deviceId));
+    this.readyListeners.forEach((listener) => listener(deviceId));
   }
 
   /**
    * The first watcher turns the camera on. On an H.264 stream every later one repeats the request,
    * which makes the device send a key picture. Throws HttpError when the device cannot stream.
    */
-  watchVideo(deviceId: string, watcherId: string, actor: string): void {
+  watchVideo(deviceId: string, watcherId: string, actor: string, actorName = actor): void {
     const live = this.live.get(deviceId);
     if (!this.getDevice(deviceId)) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
     if (!live) throw new HttpError(409, "device_offline", `Device "${deviceId}" is offline`);
@@ -183,6 +238,7 @@ export class FleetService {
     this.watchers.set(deviceId, set);
     log("video.watch", { actor, deviceId });
     if (wasIdle || this.isH264(deviceId)) live.connection.setVideo(true, this.videoFps(deviceId));
+    if (wasIdle) this.reportActivity({ kind: "observation", deviceId, actor: actorName });
   }
 
   /** The last watcher leaving turns the camera off. */
@@ -294,6 +350,13 @@ export class FleetService {
     const record = this.commandsFor(deviceId).find((command) => command.id === result.ref);
     if (!record) return; // unknown ref: late answer for a command already timed out, or a confused device
     this.update(record, result.status, result.message);
+    if (result.status === "succeeded") this.reportActivity({ kind: "command", deviceId, action: record.action, params: record.params });
+    if (result.status === "failed") this.reportFailure(deviceId, record.action, result.message);
+  }
+
+  private reportFailure(deviceId: string, action: string, reason = ""): void {
+    const label = this.capabilities(deviceId)?.actions.find((spec) => spec.name === action)?.label ?? action;
+    this.reportActivity({ kind: "failure", deviceId, label, reason });
   }
 
   /** Validates, records and sends a command. Throws HttpError with a code the API maps to a status. */
@@ -317,7 +380,10 @@ export class FleetService {
     if (!sent) throw new HttpError(409, "device_offline", `Device "${deviceId}" is not reachable`);
 
     // Direct actions are applied but never recorded, see ADR 0001.
-    if (isDirect) return { ...record, status: "succeeded" };
+    if (isDirect) {
+      this.reportActivity({ kind: "command", deviceId, action: request.action, params: request.params });
+      return { ...record, status: "succeeded" };
+    }
 
     log("command", { actor: user.username, deviceId, action: request.action });
     this.commands.set(deviceId, [record, ...this.commandsFor(deviceId)].slice(0, MAX_COMMANDS_PER_DEVICE));
@@ -352,7 +418,7 @@ export class FleetService {
   }
 
   /** Marks the user as in control of the device, until no command arrives for a while. */
-  private takeControl(deviceId: string, user: CommandingUser): void {
+  takeControl(deviceId: string, user: CommandingUser): void {
     const controller: Controller = { active: true, userName: user.displayName.slice(0, MAX_CONTROLLER_NAME), role: user.role };
     const held = this.controllers.get(deviceId);
     clearTimeout(held?.idleTimer);
@@ -360,10 +426,12 @@ export class FleetService {
     // The device drops the picture when somebody else takes over, so it no longer holds control.
     const imageUntil = isSameController ? held!.imageUntil : 0;
     const clipUntil = isSameController ? held!.clipUntil : 0;
-    this.controllers.set(deviceId, { controller, idleTimer: this.startIdleTimer(deviceId), imageUntil, clipUntil });
+    this.controllers.set(deviceId, { controller, username: user.username, idleTimer: this.startIdleTimer(deviceId), imageUntil, clipUntil });
     if (isSameController) return;
     log("control.taken", { actor: user.username, deviceId });
     this.live.get(deviceId)?.connection.setController(controller);
+    this.publishStatus(deviceId);
+    this.reportActivity({ kind: "override", deviceId, actor: controller.userName, role: controller.role });
   }
 
   private startIdleTimer(deviceId: string): NodeJS.Timeout {
@@ -379,9 +447,31 @@ export class FleetService {
       held.idleTimer = this.startIdleTimer(deviceId);
       return;
     }
-    this.controllers.delete(deviceId);
+    this.dropControl(deviceId, held);
     log("control.released", { deviceId });
+  }
+
+  /**
+   * Gives up control before it runs out by itself. Who holds it may, and an admin may take it away.
+   * Nothing to release is not an error: it may just have run out. Throws HttpError.
+   */
+  releaseControl(deviceId: string, user: CommandingUser): void {
+    const held = this.controllers.get(deviceId);
+    if (!held) return;
+    if (held.username !== user.username && user.role !== "admin") {
+      throw new HttpError(403, "forbidden", `${held.controller.userName} is in control, only they or an admin can release it`);
+    }
+    if (Date.now() < held.clipUntil) this.live.get(deviceId)?.connection.setClip(null);
+    clearTimeout(held.idleTimer);
+    this.dropControl(deviceId, held);
+    log("control.released", { deviceId, actor: user.username });
+  }
+
+  private dropControl(deviceId: string, held: HeldControl): void {
+    this.controllers.delete(deviceId);
     this.live.get(deviceId)?.connection.setController({ ...held.controller, active: false });
+    this.publishStatus(deviceId);
+    this.reportActivity({ kind: "released", deviceId, actor: held.controller.userName });
   }
 
   private update(record: CommandRecord, status: CommandRecord["status"], message?: string): void {
@@ -416,7 +506,13 @@ export class FleetService {
       batteryPercent,
       lastSeen: live?.lastSeen ?? record.decidedAt ?? record.requestedAt,
       connectionLog: this.connectionLogs.get(deviceId) ?? [],
+      controller: this.controllerSummary(deviceId),
     };
+  }
+
+  private controllerSummary(deviceId: string): Device["controller"] {
+    const held = this.controllers.get(deviceId);
+    return held && { username: held.username, displayName: held.controller.userName };
   }
 
   private recordConnection(deviceId: string, isConnected: boolean): void {

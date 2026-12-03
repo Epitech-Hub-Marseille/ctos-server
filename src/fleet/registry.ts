@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { fingerprint, loadPublicKey } from "@ctos/contract/link";
-import type { ActionSpec, EnrollmentRequest, EnrollmentStatus, VideoSpec, ScreenSpec, AudioSpec } from "@ctos/contract";
+import type { ActionSpec, EnrollmentRequest, EnrollmentStatus, VideoSpec, ScreenSpec, AudioSpec, Capabilities } from "@ctos/contract";
 import { HttpError } from "../auth/errors.js";
 import type { Collection, Database } from "../db/database.js";
 
@@ -9,7 +9,7 @@ const REQUEST_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const DENIED_KEY_COOLDOWN_MS = 60 * 60 * 1000;
 const MAX_NAME_LENGTH = 64;
 
-export type DeviceReport = Required<Pick<DeviceRecord, "protocol" | "actions">> & Pick<DeviceRecord, "video" | "screen" | "audio">;
+export type DeviceReport = Required<Pick<DeviceRecord, "protocol" | "actions">> & Pick<DeviceRecord, "video" | "screen" | "audio" | "people" | "phone">;
 
 export interface DeviceRecord {
   deviceId: string;
@@ -25,6 +25,8 @@ export interface DeviceRecord {
   video?: VideoSpec;
   screen?: ScreenSpec;
   audio?: AudioSpec;
+  people?: Capabilities["people"];
+  phone?: Capabilities["phone"];
 }
 
 /**
@@ -126,6 +128,8 @@ export class DeviceRegistry {
     record.video = report.video;
     record.screen = report.screen;
     record.audio = report.audio;
+    record.people = report.people;
+    record.phone = report.phone;
     await this.save(record);
   }
 

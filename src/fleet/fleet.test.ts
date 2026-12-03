@@ -13,7 +13,7 @@ async function setup(orderTimeoutMs: number, controlIdleMs?: number) {
   const fleet = new FleetService(registry, orderTimeoutMs, controlIdleMs);
   const connection: DeviceConnection = {
     sendCommand: vi.fn(() => true), close: vi.fn(), setController: vi.fn(), setVideo: vi.fn(), setScreenImage: vi.fn(() => true),
-    sendSpeech: vi.fn(() => true), setClip: vi.fn(() => true),
+    sendSpeech: vi.fn(() => true), setClip: vi.fn(() => true), sendFrame: vi.fn(() => true),
   };
   fleet.attach(request.deviceId, connection);
   fleet.onCapabilities(request.deviceId, {
@@ -39,6 +39,25 @@ describe("FleetService", () => {
     fleet.onCommandResult(deviceId, { ref: record.id, status: "succeeded" });
     fleet.onCommandResult(deviceId, { ref: record.id, status: "failed", message: "late" });
     expect(fleet.commandsFor(deviceId)[0]?.status).toBe("succeeded");
+  });
+
+  it("reports_a_failed_order_by_its_label", async () => {
+    const { fleet, deviceId } = await setup(60_000);
+    const activities: unknown[] = [];
+    fleet.onActivity((activity) => activities.push(activity));
+    const record = fleet.submit(deviceId, { action: "speak", params: { text: "hi" } }, alice);
+    fleet.onCommandResult(deviceId, { ref: record.id, status: "failed", message: "Speaker busy" });
+    expect(activities).toContainEqual({ kind: "failure", deviceId, label: "Speak", reason: "Speaker busy" });
+  });
+
+  it("releases_control_early_for_its_holder_or_an_admin_only", async () => {
+    const { fleet, connection, deviceId } = await setup(60_000);
+    fleet.submit(deviceId, { action: "speak", params: { text: "hi" } }, alice);
+    expect(fleet.getDevice(deviceId)?.controller).toEqual({ username: "alice", displayName: "Alice" });
+    expect(() => fleet.releaseControl(deviceId, { username: "bob", displayName: "Bob", role: "operator" })).toThrow(/Alice is in control/);
+    fleet.releaseControl(deviceId, alice);
+    expect(connection.setController).toHaveBeenLastCalledWith({ active: false, userName: "Alice", role: "operator" });
+    expect(fleet.getDevice(deviceId)?.controller).toBeUndefined();
   });
 
   it("closes_the_older_connection_when_a_device_reconnects", async () => {
@@ -78,7 +97,7 @@ describe("FleetService", () => {
   it("tells_a_reconnecting_device_who_is_still_in_control", async () => {
     const { fleet, deviceId } = await setup(60_000);
     fleet.submit(deviceId, { action: "speak", params: { text: "hi" } }, alice);
-    const reconnected: DeviceConnection = { sendCommand: () => true, close: vi.fn(), setController: vi.fn(), setVideo: vi.fn(), setScreenImage: vi.fn(), sendSpeech: vi.fn(), setClip: vi.fn() };
+    const reconnected: DeviceConnection = { sendCommand: () => true, close: vi.fn(), setController: vi.fn(), setVideo: vi.fn(), setScreenImage: vi.fn(), sendSpeech: vi.fn(), setClip: vi.fn(), sendFrame: vi.fn() };
     fleet.attach(deviceId, reconnected);
     expect(reconnected.setController).toHaveBeenCalledWith({ active: true, userName: "Alice", role: "operator" });
   });
