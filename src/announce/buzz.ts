@@ -9,7 +9,7 @@ const PARTIALS_DB = [
   -22, -26, -30, -30, -28, -26, -26, -25, -26, -31, -31, -31, -31, -31, -31, -31, -31,
 ];
 /** A hard first hit, a softer body and a short tail: length in milliseconds and level in dB. */
-const SHAPE: Array<[number, number]> = [[120, -16], [180, -22], [60, -36]];
+const SHAPE: Array<[number, number]> = [[120, -22], [180, -28], [60, -42]];
 
 /** Spreads the partials in time. All starting together they would make sharp spikes and a thin sound. */
 const phaseOf = (partial: number) => (Math.PI * partial * partial) / PARTIALS_DB.length;
