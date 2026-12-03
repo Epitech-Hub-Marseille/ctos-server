@@ -23,7 +23,10 @@ export function clientAddress(request: IncomingMessage, trustProxyHops: number):
   return forwarded[forwarded.length - trustProxyHops] ?? direct;
 }
 
-type DeviceFrame = { type: "session.ready" | "command" | "video.start" | "video.stop" | "session.controller"; payload: unknown };
+type DeviceFrame = {
+  type: "session.ready" | "command" | "video.start" | "video.stop" | "session.controller" | "screen.image" | "screen.clear";
+  payload: unknown;
+};
 
 interface GatewayOptions {
   wss: WebSocketServer;
@@ -54,6 +57,9 @@ class DeviceSession implements DeviceConnection {
   private sendSeq = 0;
   private receiveSeq = 0;
   private missedPongs = 0;
+  private pingSentAt = 0;
+  /** Time the latest ping took to come back, unknown until the first answer. */
+  private roundTripMs: number | null = null;
   private pingTimer: NodeJS.Timeout | undefined;
   private handshakeTimer: NodeJS.Timeout | undefined;
 
@@ -70,7 +76,7 @@ class DeviceSession implements DeviceConnection {
   start(): void {
     this.handshakeTimer = setTimeout(() => this.socket.close(CloseCode.HandshakeTimeout), HANDSHAKE_TIMEOUT_MS);
     this.socket.on("message", (data, isBinary) => this.onMessage(data as Buffer, isBinary));
-    this.socket.on("pong", () => { this.missedPongs = 0; });
+    this.socket.on("pong", () => this.onPong());
     this.socket.on("close", () => this.onClose());
     this.socket.on("error", () => undefined); // close follows
   }
@@ -87,6 +93,11 @@ class DeviceSession implements DeviceConnection {
     return streaming
       ? this.sendFrame({ type: "video.start", payload: { fps } })
       : this.sendFrame({ type: "video.stop", payload: {} });
+  }
+
+  setScreenImage(parts: string[] | null): boolean {
+    if (!parts) return this.sendFrame({ type: "screen.clear", payload: {} });
+    return parts.every((data, index) => this.sendFrame({ type: "screen.image", payload: { data, end: index === parts.length - 1 } }));
   }
 
   close(code: number): void {
@@ -125,6 +136,7 @@ class DeviceSession implements DeviceConnection {
     this.fleet.attach(this.deviceId, this);
     log("device.connected", { deviceId: this.deviceId, address: this.address });
     this.sendFrame({ type: "session.ready", payload: { serverTime: Date.now() } });
+    this.ping(); // so the first round trip time does not take a whole interval
   }
 
   private onEncryptedFrame(data: Buffer): void {
@@ -137,9 +149,20 @@ class DeviceSession implements DeviceConnection {
 
   private dispatch(deviceId: string, message: DeviceMessage): void {
     if (message.type === "capabilities.report") this.fleet.onCapabilities(deviceId, message.payload);
-    else if (message.type === "telemetry") this.fleet.onTelemetry(deviceId, message.payload);
-    else if (message.type === "video.frame") this.fleet.onVideoFrame(deviceId, message.payload.data);
+    else if (message.type === "telemetry") this.fleet.onTelemetry(deviceId, this.withRoundTrip(message.payload));
+    else if (message.type === "video.frame") this.fleet.onVideoFrame(deviceId, message.payload);
     else this.fleet.onCommandResult(deviceId, message.payload);
+  }
+
+  private withRoundTrip<T extends { metrics: Record<string, number | string> }>(telemetry: T): T {
+    if (this.roundTripMs === null) return telemetry;
+    return { ...telemetry, metrics: { ...telemetry.metrics, linkRoundTripMs: this.roundTripMs } };
+  }
+
+  private onPong(): void {
+    this.missedPongs = 0;
+    if (this.pingSentAt) this.roundTripMs = Date.now() - this.pingSentAt;
+    this.pingSentAt = 0;
   }
 
   private sendFrame(frame: DeviceFrame): boolean {
@@ -152,6 +175,7 @@ class DeviceSession implements DeviceConnection {
   private ping(): void {
     if (this.missedPongs >= MAX_MISSED_PONGS) return this.socket.close(CloseCode.PingTimeout);
     this.missedPongs++;
+    this.pingSentAt = Date.now();
     this.socket.ping();
   }
 

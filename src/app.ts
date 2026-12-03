@@ -41,6 +41,10 @@ const groupGrantRequest = z.object({
   label: z.string().trim().max(64).optional(),
 });
 
+const SCREEN_IMAGE_PATH = /^\/api\/v1\/devices\/[^/]+\/screen-image\/?$/; // e.g. /api/v1/devices/dev-1/screen-image
+const SCREEN_IMAGE_BODY_LIMIT = "400kb"; // SERVER_MAX_IMAGE_BYTES in base64, with room for the JSON
+const screenImageRequest = z.object({ data: z.string().min(1) });
+
 const asyncHandler = (handler: (req: Request, res: Response) => Promise<void> | void): RequestHandler =>
   (req, res, next) => Promise.resolve(handler(req, res)).catch(next);
 
@@ -61,14 +65,16 @@ export function createApp(deps: AppDependencies) {
 
   app.disable("x-powered-by");
   app.set("trust proxy", deps.trustProxyHops);
-  app.use(express.json({ limit: "16kb" }));
+  const parseSmallBody = express.json({ limit: "16kb" });
+  // Pictures are larger. Their route parses the body itself, after the session has been checked.
+  app.use((req, res, next) => (SCREEN_IMAGE_PATH.test(req.path) ? next() : parseSmallBody(req, res, next)));
 
   if (deps.corsOrigin) {
     app.use((req, res, next) => {
       res.set({
         "access-control-allow-origin": deps.corsOrigin!,
         "access-control-allow-headers": "authorization, content-type",
-        "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+        "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
       });
       if (req.method === "OPTIONS") return void res.sendStatus(204);
       next();
@@ -222,6 +228,16 @@ export function createApp(deps: AppDependencies) {
     res.status(202).json(record);
   });
 
+  api.put("/devices/:deviceId/screen-image", guard("operator"), express.json({ limit: SCREEN_IMAGE_BODY_LIMIT }), (req, res) => {
+    const { data } = screenImageRequest.parse(req.body);
+    deps.fleet.showImage(String(req.params.deviceId), data, user(res));
+    res.sendStatus(204);
+  });
+  api.delete("/devices/:deviceId/screen-image", guard("operator"), (req, res) => {
+    deps.fleet.clearImage(String(req.params.deviceId), user(res));
+    res.sendStatus(204);
+  });
+
   // Administration
   api.get("/admin/enrollments", guard("admin"), (_req, res) => {
     res.json(deps.registry.list().map((record) => deps.registry.toEnrollment(record)));
@@ -262,6 +278,9 @@ export function createApp(deps: AppDependencies) {
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof HttpError) return void res.status(error.status).json({ code: error.code, message: error.message });
+    if ((error as { type?: string }).type === "entity.too.large") {
+      return void res.status(413).json({ code: "invalid_command", message: "Request body is too large" });
+    }
     if (error instanceof z.ZodError) return void res.status(400).json({ code: "invalid_command", message: "Request body is missing or malformed" });
     if ((error as { type?: string }).type === "entity.parse.failed") {
       return void res.status(400).json({ code: "invalid_command", message: "Request body is not valid JSON" });

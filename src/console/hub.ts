@@ -6,11 +6,10 @@ import type { SessionService } from "../auth/session.js";
 import { HttpError } from "../auth/errors.js";
 import type { FleetService } from "../fleet/fleet.js";
 import { log } from "../log.js";
+import { VideoGate } from "./videoGate.js";
 
 const AUTH_TIMEOUT_MS = 10_000;
 const MAX_CONSOLE_MESSAGE_BYTES = 16 * 1024;
-/** A browser that has this much unsent video buffered is too slow: its frames are dropped, not queued. */
-const MAX_BUFFERED_VIDEO_BYTES = 256 * 1024;
 
 function deviceIdOf(message: ServerMessage): string | null {
   switch (message.type) {
@@ -29,6 +28,7 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
     let subscribed = new Set<string>();
     const watcherId = randomUUID();
     const watching = new Set<string>();
+    const videoGate = new VideoGate();
     const send = (message: ServerMessage) => socket.readyState === socket.OPEN && socket.send(JSON.stringify(message));
     const authTimer = setTimeout(() => socket.close(4401), AUTH_TIMEOUT_MS);
 
@@ -36,7 +36,7 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
       const deviceId = deviceIdOf(message);
       if (!user || !deviceId) return;
       if (message.type === "video.frame") {
-        if (watching.has(deviceId) && socket.bufferedAmount < MAX_BUFFERED_VIDEO_BYTES) send(message);
+        if (watching.has(deviceId) && videoGate.allows(deviceId, message.key, socket.bufferedAmount)) send(message);
         return;
       }
       if (subscribed.has(deviceId)) send(message);
@@ -77,6 +77,7 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
           }
           // Camera feeds are more sensitive than telemetry, so viewers do not get them.
           if (user.role === "viewer") throw new HttpError(403, "forbidden", "Your role cannot watch video");
+          videoGate.join(message.deviceId);
           fleet.watchVideo(message.deviceId, watcherId, user.username);
           watching.add(message.deviceId);
         } catch (error) {
