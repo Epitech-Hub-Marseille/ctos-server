@@ -13,6 +13,7 @@ async function setup(orderTimeoutMs: number, controlIdleMs?: number) {
   const fleet = new FleetService(registry, orderTimeoutMs, controlIdleMs);
   const connection: DeviceConnection = {
     sendCommand: vi.fn(() => true), close: vi.fn(), setController: vi.fn(), setVideo: vi.fn(), setScreenImage: vi.fn(() => true),
+    sendSpeech: vi.fn(() => true), setClip: vi.fn(() => true),
   };
   fleet.attach(request.deviceId, connection);
   fleet.onCapabilities(request.deviceId, {
@@ -77,7 +78,7 @@ describe("FleetService", () => {
   it("tells_a_reconnecting_device_who_is_still_in_control", async () => {
     const { fleet, deviceId } = await setup(60_000);
     fleet.submit(deviceId, { action: "speak", params: { text: "hi" } }, alice);
-    const reconnected: DeviceConnection = { sendCommand: () => true, close: vi.fn(), setController: vi.fn(), setVideo: vi.fn(), setScreenImage: vi.fn() };
+    const reconnected: DeviceConnection = { sendCommand: () => true, close: vi.fn(), setController: vi.fn(), setVideo: vi.fn(), setScreenImage: vi.fn(), sendSpeech: vi.fn(), setClip: vi.fn() };
     fleet.attach(deviceId, reconnected);
     expect(reconnected.setController).toHaveBeenCalledWith({ active: true, userName: "Alice", role: "operator" });
   });

@@ -11,6 +11,7 @@ import type { GroupStore } from "./auth/groupStore.js";
 import type { LdapAuthenticator } from "./auth/ldap.js";
 import type { LocalAccounts } from "./auth/local.js";
 import type { SessionService } from "./auth/session.js";
+import type { SoundStore } from "./audio/soundStore.js";
 import { TicketStore } from "./auth/tickets.js";
 import type { FleetService } from "./fleet/fleet.js";
 import type { DeviceRegistry } from "./fleet/registry.js";
@@ -21,6 +22,7 @@ export interface AppDependencies {
   fleet: FleetService;
   registry: DeviceRegistry;
   groups: GroupStore;
+  sounds: SoundStore;
   local: LocalAccounts | null;
   ldap: { authenticator: LdapAuthenticator; name: string } | null;
   entra: { authenticator: EntraAuthenticator; name: string } | null;
@@ -44,6 +46,9 @@ const groupGrantRequest = z.object({
 const SCREEN_IMAGE_PATH = /^\/api\/v1\/devices\/[^/]+\/screen-image\/?$/; // e.g. /api/v1/devices/dev-1/screen-image
 const SCREEN_IMAGE_BODY_LIMIT = "400kb"; // SERVER_MAX_IMAGE_BYTES in base64, with room for the JSON
 const screenImageRequest = z.object({ data: z.string().min(1) });
+const SOUND_UPLOAD_PATH = /^\/api\/v1\/sounds\/?$/;
+const SOUND_BODY_LIMIT = "1400kb"; // 30 seconds of PCM in base64, with room for the JSON
+const soundUpload = z.object({ name: z.string().trim().min(1).max(40), data: z.string().min(1) });
 
 const asyncHandler = (handler: (req: Request, res: Response) => Promise<void> | void): RequestHandler =>
   (req, res, next) => Promise.resolve(handler(req, res)).catch(next);
@@ -66,8 +71,10 @@ export function createApp(deps: AppDependencies) {
   app.disable("x-powered-by");
   app.set("trust proxy", deps.trustProxyHops);
   const parseSmallBody = express.json({ limit: "16kb" });
-  // Pictures are larger. Their route parses the body itself, after the session has been checked.
-  app.use((req, res, next) => (SCREEN_IMAGE_PATH.test(req.path) ? next() : parseSmallBody(req, res, next)));
+  // Pictures and sounds are larger. Their routes parse the body themselves, after the session has been checked.
+  const isLargeUpload = (req: Request) =>
+    SCREEN_IMAGE_PATH.test(req.path) || (req.method === "POST" && SOUND_UPLOAD_PATH.test(req.path));
+  app.use((req, res, next) => (isLargeUpload(req) ? next() : parseSmallBody(req, res, next)));
 
   if (deps.corsOrigin) {
     app.use((req, res, next) => {
@@ -235,6 +242,28 @@ export function createApp(deps: AppDependencies) {
   });
   api.delete("/devices/:deviceId/screen-image", guard("operator"), (req, res) => {
     deps.fleet.clearImage(String(req.params.deviceId), user(res));
+    res.sendStatus(204);
+  });
+
+  // Sound
+  api.get("/sounds", guard("viewer"), (_req, res) => void res.json(deps.sounds.list()));
+  api.post("/sounds", guard("operator"), express.json({ limit: SOUND_BODY_LIMIT }), asyncHandler(async (req, res) => {
+    const sound = await deps.sounds.add(soundUpload.parse(req.body), user(res).username);
+    log("sound.added", { actor: user(res).username, soundId: sound.id });
+    res.status(201).json(sound);
+  }));
+  api.delete("/sounds/:soundId", guard("operator"), asyncHandler(async (req, res) => {
+    await deps.sounds.remove(String(req.params.soundId));
+    log("sound.removed", { actor: user(res).username, soundId: String(req.params.soundId) });
+    res.sendStatus(204);
+  }));
+  api.post("/devices/:deviceId/sounds/:soundId/play", guard("operator"), asyncHandler(async (req, res) => {
+    const clip = await deps.sounds.load(String(req.params.soundId));
+    deps.fleet.playClip(String(req.params.deviceId), clip, user(res));
+    res.sendStatus(204);
+  }));
+  api.delete("/devices/:deviceId/audio", guard("operator"), (req, res) => {
+    deps.fleet.stopAudio(String(req.params.deviceId), user(res));
     res.sendStatus(204);
   });
 

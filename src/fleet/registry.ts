@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { fingerprint, loadPublicKey } from "@ctos/contract/link";
-import type { ActionSpec, EnrollmentRequest, EnrollmentStatus, VideoSpec, ScreenSpec } from "@ctos/contract";
+import type { ActionSpec, EnrollmentRequest, EnrollmentStatus, VideoSpec, ScreenSpec, AudioSpec } from "@ctos/contract";
 import { HttpError } from "../auth/errors.js";
 import type { Collection, Database } from "../db/database.js";
 
@@ -8,6 +8,8 @@ const MAX_PENDING_REQUESTS = 50;
 const REQUEST_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const DENIED_KEY_COOLDOWN_MS = 60 * 60 * 1000;
 const MAX_NAME_LENGTH = 64;
+
+export type DeviceReport = Required<Pick<DeviceRecord, "protocol" | "actions">> & Pick<DeviceRecord, "video" | "screen" | "audio">;
 
 export interface DeviceRecord {
   deviceId: string;
@@ -22,6 +24,7 @@ export interface DeviceRecord {
   actions?: ActionSpec[];
   video?: VideoSpec;
   screen?: ScreenSpec;
+  audio?: AudioSpec;
 }
 
 /**
@@ -115,13 +118,14 @@ export class DeviceRegistry {
     return this.save(record);
   }
 
-  async saveCapabilities(deviceId: string, protocol: string, actions: ActionSpec[], video?: VideoSpec, screen?: ScreenSpec): Promise<void> {
+  async saveCapabilities(deviceId: string, report: DeviceReport): Promise<void> {
     const record = this.get(deviceId);
     if (!record) return;
-    record.protocol = protocol;
-    record.actions = actions;
-    record.video = video;
-    record.screen = screen;
+    record.protocol = report.protocol;
+    record.actions = report.actions;
+    record.video = report.video;
+    record.screen = report.screen;
+    record.audio = report.audio;
     await this.save(record);
   }
 
