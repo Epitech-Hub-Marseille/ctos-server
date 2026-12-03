@@ -4,6 +4,7 @@ import {
   type Capabilities,
   type CommandRecord,
   type CommandRequest,
+  type ConnectionEvent,
   type Device,
   type Role,
   type ServerMessage,
@@ -13,15 +14,21 @@ import {
 import type { DeviceMessage } from "@ctos/contract/link";
 import { HttpError } from "../auth/errors.js";
 import { log } from "../log.js";
+import { H264Assembler } from "./h264Assembler.js";
+import { splitScreenImage } from "./screenImage.js";
 import type { DeviceRegistry } from "./registry.js";
 
 const LOW_BATTERY_PERCENT = 20;
 const MAX_COMMANDS_PER_DEVICE = 50;
 const DEFAULT_CONTROL_IDLE_MS = 30_000;
 const MAX_CONTROLLER_NAME = 64;
+/** A picture on the screen keeps control, but not for ever: its sender may have walked away. */
+const SCREEN_IMAGE_HOLD_MS = 10 * 60_000;
+const MAX_CONNECTION_EVENTS = 20;
 const DEFAULT_ORDER_TIMEOUT_MS = 30_000;
-const DEFAULT_VIDEO_FPS = 10;
-/** Frames arriving faster than the agreed rate (plus a little slack for jitter) are dropped. */
+const MAX_JPEG_FPS = 10;
+const MAX_H264_FPS = 30;
+/** JPEG frames arriving faster than the agreed rate (plus a little slack for jitter) are dropped. */
 const VIDEO_RATE_SLACK = 0.8;
 const JPEG_BASE64_PREFIX = "/9j/"; // base64 of the JPEG signature FF D8 FF
 const REPLACED_CLOSE_CODE = 4409;
@@ -33,6 +40,8 @@ export interface DeviceConnection {
   setController(controller: Controller): void;
   /** Asks the device to start or stop sending video.frame. */
   setVideo(streaming: boolean, fps: number): boolean;
+  /** Sends a picture for the screen in parts, or removes it when parts is null. */
+  setScreenImage(parts: string[] | null): boolean;
   sendCommand(payload: { commandId: string; action: string; params: CommandRequest["params"]; direct: boolean }): boolean;
   close(code: number): void;
 }
@@ -66,8 +75,11 @@ export class FleetService {
   private readonly listeners = new Set<Listener>();
   private readonly watchers = new Map<string, Set<string>>();
   private readonly lastFrameAt = new Map<string, number>();
+  private readonly assemblers = new Map<string, H264Assembler>();
 
-  private readonly controllers = new Map<string, { controller: Controller; idleTimer: NodeJS.Timeout }>();
+  private readonly connectionLogs = new Map<string, ConnectionEvent[]>();
+
+  private readonly controllers = new Map<string, { controller: Controller; idleTimer: NodeJS.Timeout; imageUntil: number }>();
 
   constructor(
     private readonly registry: DeviceRegistry,
@@ -91,7 +103,8 @@ export class FleetService {
   capabilities(deviceId: string): Capabilities | null {
     const record = this.registry.get(deviceId);
     if (!record || record.status !== "active" || !record.actions) return null;
-    return { deviceId, protocol: record.protocol ?? "unknown", actions: record.actions, video: record.video };
+    const { actions, video, screen } = record;
+    return { deviceId, protocol: record.protocol ?? "unknown", actions, video, screen };
   }
 
   commandsFor(deviceId: string): CommandRecord[] {
@@ -103,6 +116,7 @@ export class FleetService {
     const previous = this.live.get(deviceId);
     this.live.set(deviceId, { connection, batteryPercent: previous?.batteryPercent ?? 0, lastSeen: new Date().toISOString() });
     if (previous) previous.connection.close(REPLACED_CLOSE_CODE);
+    else this.recordConnection(deviceId, true);
     const held = this.controllers.get(deviceId);
     if (held) connection.setController(held.controller);
     // Someone was already watching before the device (re)connected: resume the stream.
@@ -114,6 +128,10 @@ export class FleetService {
     const current = this.live.get(deviceId);
     if (current?.connection !== connection) return; // already replaced by a newer connection
     this.live.delete(deviceId);
+    this.assemblers.delete(deviceId); // a half received picture will never be completed
+    this.recordConnection(deviceId, false);
+    const held = this.controllers.get(deviceId);
+    if (held) held.imageUntil = 0; // the device lost the picture with the connection
     this.failOpenCommands(deviceId, "The device disconnected");
     this.publishStatus(deviceId);
   }
@@ -123,14 +141,17 @@ export class FleetService {
   }
 
   onCapabilities(deviceId: string, report: Payload<"capabilities.report">): void {
-    this.registry.saveCapabilities(deviceId, report.protocol, report.actions, report.video).catch((error: unknown) => {
+    this.registry.saveCapabilities(deviceId, report.protocol, report.actions, report.video, report.screen).catch((error: unknown) => {
       log("database.error", { deviceId, cause: error instanceof Error ? error.message : String(error) });
     });
     this.publishStatus(deviceId);
     if (this.watchers.get(deviceId)?.size) this.live.get(deviceId)?.connection.setVideo(true, this.videoFps(deviceId));
   }
 
-  /** The first watcher turns the camera on. Throws HttpError when the device cannot stream. */
+  /**
+   * The first watcher turns the camera on. On an H.264 stream every later one repeats the request,
+   * which makes the device send a key picture. Throws HttpError when the device cannot stream.
+   */
   watchVideo(deviceId: string, watcherId: string, actor: string): void {
     const live = this.live.get(deviceId);
     if (!this.getDevice(deviceId)) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
@@ -142,7 +163,7 @@ export class FleetService {
     set.add(watcherId);
     this.watchers.set(deviceId, set);
     log("video.watch", { actor, deviceId });
-    if (wasIdle) live.connection.setVideo(true, this.videoFps(deviceId));
+    if (wasIdle || this.isH264(deviceId)) live.connection.setVideo(true, this.videoFps(deviceId));
   }
 
   /** The last watcher leaving turns the camera off. */
@@ -152,6 +173,7 @@ export class FleetService {
     if (set.size > 0) return;
     this.watchers.delete(deviceId);
     this.lastFrameAt.delete(deviceId);
+    this.assemblers.delete(deviceId);
     this.live.get(deviceId)?.connection.setVideo(false, 0);
   }
 
@@ -160,8 +182,20 @@ export class FleetService {
     for (const deviceId of [...this.watchers.keys()]) this.unwatchVideo(deviceId, watcherId);
   }
 
-  onVideoFrame(deviceId: string, data: string): void {
+  onVideoFrame(deviceId: string, frame: Payload<"video.frame">): void {
     if (!this.watchers.get(deviceId)?.size) return; // nobody asked, a late frame after video.stop
+    if (this.isH264(deviceId)) this.onH264Part(deviceId, frame);
+    else this.onJpeg(deviceId, frame.data);
+  }
+
+  private onH264Part(deviceId: string, frame: Payload<"video.frame">): void {
+    const assembler = this.assemblers.get(deviceId) ?? new H264Assembler(this.videoFps(deviceId));
+    this.assemblers.set(deviceId, assembler);
+    const picture = assembler.push({ data: frame.data, key: frame.key ?? false, end: frame.end ?? true });
+    if (picture) this.publish({ type: "video.frame", deviceId, at: new Date().toISOString(), ...picture });
+  }
+
+  private onJpeg(deviceId: string, data: string): void {
     // The browser shows this as image/jpeg. Refuse anything else a misbehaving device might send.
     if (!data.startsWith(JPEG_BASE64_PREFIX)) return;
     const now = Date.now();
@@ -171,8 +205,13 @@ export class FleetService {
     this.publish({ type: "video.frame", deviceId, at: new Date(now).toISOString(), data });
   }
 
+  private isH264(deviceId: string): boolean {
+    return this.capabilities(deviceId)?.video?.codec === "h264";
+  }
+
   private videoFps(deviceId: string): number {
-    return Math.min(DEFAULT_VIDEO_FPS, this.capabilities(deviceId)?.video?.maxFps ?? DEFAULT_VIDEO_FPS);
+    const limit = this.isH264(deviceId) ? MAX_H264_FPS : MAX_JPEG_FPS;
+    return Math.min(limit, this.capabilities(deviceId)?.video?.maxFps ?? limit);
   }
 
   onTelemetry(deviceId: string, telemetry: Payload<"telemetry">): void {
@@ -220,13 +259,43 @@ export class FleetService {
     return { ...record };
   }
 
+  /** Shows a JPEG on the screen of the device, which takes control. Throws HttpError. */
+  showImage(deviceId: string, data: string, user: CommandingUser): void {
+    const { live, maxImageBytes } = this.requireScreen(deviceId);
+    const parts = splitScreenImage(data, maxImageBytes);
+    this.takeControl(deviceId, user); // before the picture, so the device accepts it and knows the sender
+    if (!live.connection.setScreenImage(parts)) throw new HttpError(409, "device_offline", `Device "${deviceId}" is not reachable`);
+    this.controllers.get(deviceId)!.imageUntil = Date.now() + SCREEN_IMAGE_HOLD_MS;
+    log("screen.image", { actor: user.username, deviceId });
+  }
+
+  clearImage(deviceId: string, user: CommandingUser): void {
+    const { live } = this.requireScreen(deviceId);
+    this.takeControl(deviceId, user);
+    if (!live.connection.setScreenImage(null)) throw new HttpError(409, "device_offline", `Device "${deviceId}" is not reachable`);
+    this.controllers.get(deviceId)!.imageUntil = 0;
+    log("screen.clear", { actor: user.username, deviceId });
+  }
+
+  private requireScreen(deviceId: string): { live: LiveDevice; maxImageBytes: number } {
+    if (!this.getDevice(deviceId)) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
+    const live = this.live.get(deviceId);
+    if (!live) throw new HttpError(409, "device_offline", `Device "${deviceId}" is offline`);
+    const screen = this.capabilities(deviceId)?.screen;
+    if (!screen) throw new HttpError(400, "invalid_command", "This device cannot show pictures");
+    return { live, maxImageBytes: screen.maxImageBytes };
+  }
+
   /** Marks the user as in control of the device, until no command arrives for a while. */
   private takeControl(deviceId: string, user: CommandingUser): void {
     const controller: Controller = { active: true, userName: user.displayName.slice(0, MAX_CONTROLLER_NAME), role: user.role };
     const held = this.controllers.get(deviceId);
     clearTimeout(held?.idleTimer);
-    this.controllers.set(deviceId, { controller, idleTimer: this.startIdleTimer(deviceId) });
-    if (held?.controller.userName === controller.userName && held.controller.role === controller.role) return;
+    const isSameController = held?.controller.userName === controller.userName && held.controller.role === controller.role;
+    // The device drops the picture when somebody else takes over, so it no longer holds control.
+    const imageUntil = isSameController ? held!.imageUntil : 0;
+    this.controllers.set(deviceId, { controller, idleTimer: this.startIdleTimer(deviceId), imageUntil });
+    if (isSameController) return;
     log("control.taken", { actor: user.username, deviceId });
     this.live.get(deviceId)?.connection.setController(controller);
   }
@@ -240,7 +309,7 @@ export class FleetService {
     if (!held) return;
     // A long order is still the operator acting on the robot.
     const isBusy = this.commandsFor(deviceId).some((record) => record.status === "accepted" || record.status === "running");
-    if (isBusy) {
+    if (isBusy || Date.now() < held.imageUntil) {
       held.idleTimer = this.startIdleTimer(deviceId);
       return;
     }
@@ -280,7 +349,13 @@ export class FleetService {
       status: !live ? "offline" : batteryPercent < LOW_BATTERY_PERCENT ? "degraded" : "online",
       batteryPercent,
       lastSeen: live?.lastSeen ?? record.decidedAt ?? record.requestedAt,
+      connectionLog: this.connectionLogs.get(deviceId) ?? [],
     };
+  }
+
+  private recordConnection(deviceId: string, isConnected: boolean): void {
+    const event = { at: new Date().toISOString(), isConnected };
+    this.connectionLogs.set(deviceId, [event, ...(this.connectionLogs.get(deviceId) ?? [])].slice(0, MAX_CONNECTION_EVENTS));
   }
 
   private publishStatus(deviceId: string): void {

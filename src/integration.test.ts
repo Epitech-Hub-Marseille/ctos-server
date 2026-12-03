@@ -250,7 +250,7 @@ describe("console WebSocket", () => {
 describe("video", () => {
   const frame = "/9j/" + "A".repeat(100); // looks like a JPEG to the server: base64 of FF D8 FF ...
 
-  async function connectCamera() {
+  async function connectCamera(codec: "jpeg" | "h264" = "jpeg") {
     const identity = generateIdentity();
     const enrolled = (await (await api("/enroll", undefined, { method: "POST", body: JSON.stringify({ publicKey: identity.publicKey, model: "Buddy" }) })).json()) as { deviceId: string };
     await api(`/admin/enrollments/${enrolled.deviceId}/approve`, tokens.admin, { method: "POST", body: "{}" });
@@ -259,7 +259,7 @@ describe("video", () => {
     const client = new DeviceLinkClient({
       url: `${base.replace("http", "ws")}/api/ws/device`, deviceId: enrolled.deviceId, devicePrivateKey: identity.privateKey,
       serverPublicKey: runtime.identity.publicKey,
-      report: { protocol: "buddy.v1", model: "Buddy", actions, video: { codec: "jpeg", width: 160, height: 120, maxFps: 10 } },
+      report: { protocol: "buddy.v1", model: "Buddy", actions, video: { codec, width: 160, height: 120, maxFps: codec === "h264" ? 30 : 10 } },
       onCommand: () => undefined, onVideo: (request) => requests.push(request), onStateChange: (state) => states.push(state),
     });
     client.start();
@@ -293,6 +293,18 @@ describe("video", () => {
     expect(requests).toHaveLength(1); // one watcher left, camera stays on
     second.socket.close();
     await waitFor(() => requests.length === 2 && !requests[1]!.streaming);
+  });
+
+  it("asks_for_a_key_picture_when_another_console_joins_an_h264_stream", async () => {
+    const { deviceId, requests } = await connectCamera("h264");
+    const first = await open(tokens.operator);
+    const second = await open(tokens.admin);
+    first.socket.send(JSON.stringify({ type: "video.watch", deviceId }));
+    await waitFor(() => requests.length === 1);
+    second.socket.send(JSON.stringify({ type: "video.watch", deviceId }));
+    await waitFor(() => requests.length === 2);
+    expect(requests[1]).toEqual({ streaming: true, fps: 30 });
+    first.socket.close(); second.socket.close();
   });
 
   it("does_not_send_frames_to_a_console_that_did_not_ask", async () => {
@@ -331,6 +343,55 @@ describe("video", () => {
     for (let i = 0; i < 5; i++) { client.sendVideoFrame(Buffer.from("<svg>")); await new Promise((r) => setTimeout(r, 120)); }
     expect(messages.some((m) => m.type === "video.frame")).toBe(false);
     socket.close();
+  });
+});
+
+describe("screen images", () => {
+  const picture = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(80_000)]).toString("base64");
+
+  async function connectScreen() {
+    const identity = generateIdentity();
+    const enrolled = (await (await api("/enroll", undefined, { method: "POST", body: JSON.stringify({ publicKey: identity.publicKey, model: "Buddy" }) })).json()) as { deviceId: string };
+    await api(`/admin/enrollments/${enrolled.deviceId}/approve`, tokens.admin, { method: "POST", body: "{}" });
+    const parts: Array<{ data: string; end: boolean } | null> = [];
+    const states: string[] = [];
+    const client = new DeviceLinkClient({
+      url: `${base.replace("http", "ws")}/api/ws/device`, deviceId: enrolled.deviceId, devicePrivateKey: identity.privateKey,
+      serverPublicKey: runtime.identity.publicKey,
+      report: { protocol: "buddy.v1", model: "Buddy", actions, screen: { maxImageBytes: 100_000 } },
+      onCommand: () => undefined, onScreenImage: (part) => parts.push(part), onStateChange: (state) => states.push(state),
+    });
+    client.start();
+    stopClients.push(() => client.stop());
+    await waitFor(() => states.includes("ready"));
+    await waitFor(() => runtime.fleet.capabilities(enrolled.deviceId)?.screen);
+    return { deviceId: enrolled.deviceId, parts };
+  }
+
+  const put = (deviceId: string, token: string, data: string) =>
+    api(`/devices/${deviceId}/screen-image`, token, { method: "PUT", body: JSON.stringify({ data }) });
+
+  it("delivers_a_picture_in_parts_and_removes_it_again", async () => {
+    const { deviceId, parts } = await connectScreen();
+    expect((await put(deviceId, tokens.operator, picture)).status).toBe(204);
+    await waitFor(() => parts.at(-1)?.end === true);
+    expect(parts.map((part) => part!.data).join("")).toBe(picture);
+    expect((await api(`/devices/${deviceId}/screen-image`, tokens.operator, { method: "DELETE" })).status).toBe(204);
+    await waitFor(() => parts.at(-1) === null);
+  });
+
+  it("refuses_a_viewer_and_a_picture_the_device_cannot_take", async () => {
+    const { deviceId } = await connectScreen();
+    expect((await put(deviceId, tokens.viewer, picture)).status).toBe(403);
+    expect((await put(deviceId, tokens.operator, "PHN2Zy8+")).status).toBe(400);
+    expect((await put(deviceId, tokens.operator, "/9j/" + "A".repeat(200_000))).status).toBe(400);
+    expect((await put(deviceId, tokens.operator, "/9j/" + "A".repeat(500_000))).status).toBe(413);
+  });
+
+  it("keeps_the_connection_history_of_a_device", async () => {
+    const { deviceId } = await connectScreen();
+    const device = (await (await api(`/devices/${deviceId}`, tokens.viewer)).json()) as { connectionLog: Array<{ isConnected: boolean }> };
+    expect(device.connectionLog.map((event) => event.isConnected)).toEqual([true]);
   });
 });
 

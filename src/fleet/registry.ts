@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { fingerprint, loadPublicKey } from "@ctos/contract/link";
-import type { ActionSpec, EnrollmentRequest, EnrollmentStatus, VideoSpec } from "@ctos/contract";
+import type { ActionSpec, EnrollmentRequest, EnrollmentStatus, VideoSpec, ScreenSpec } from "@ctos/contract";
 import { HttpError } from "../auth/errors.js";
 import type { Collection, Database } from "../db/database.js";
 
@@ -21,6 +21,7 @@ export interface DeviceRecord {
   protocol?: string;
   actions?: ActionSpec[];
   video?: VideoSpec;
+  screen?: ScreenSpec;
 }
 
 /**
@@ -114,12 +115,13 @@ export class DeviceRegistry {
     return this.save(record);
   }
 
-  async saveCapabilities(deviceId: string, protocol: string, actions: ActionSpec[], video?: VideoSpec): Promise<void> {
+  async saveCapabilities(deviceId: string, protocol: string, actions: ActionSpec[], video?: VideoSpec, screen?: ScreenSpec): Promise<void> {
     const record = this.get(deviceId);
     if (!record) return;
     record.protocol = protocol;
     record.actions = actions;
     record.video = video;
+    record.screen = screen;
     await this.save(record);
   }
 

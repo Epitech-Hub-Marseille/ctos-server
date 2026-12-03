@@ -11,7 +11,9 @@ async function setup(orderTimeoutMs: number, controlIdleMs?: number) {
   const request = await registry.requestEnrollment(generateIdentity().publicKey, "Buddy");
   await registry.approve(request.deviceId);
   const fleet = new FleetService(registry, orderTimeoutMs, controlIdleMs);
-  const connection: DeviceConnection = { sendCommand: vi.fn(() => true), close: vi.fn(), setController: vi.fn() };
+  const connection: DeviceConnection = {
+    sendCommand: vi.fn(() => true), close: vi.fn(), setController: vi.fn(), setVideo: vi.fn(), setScreenImage: vi.fn(() => true),
+  };
   fleet.attach(request.deviceId, connection);
   fleet.onCapabilities(request.deviceId, {
     protocol: "buddy.v1", model: "Buddy",
@@ -75,9 +77,21 @@ describe("FleetService", () => {
   it("tells_a_reconnecting_device_who_is_still_in_control", async () => {
     const { fleet, deviceId } = await setup(60_000);
     fleet.submit(deviceId, { action: "speak", params: { text: "hi" } }, alice);
-    const reconnected: DeviceConnection = { sendCommand: () => true, close: vi.fn(), setController: vi.fn(), setVideo: vi.fn() };
+    const reconnected: DeviceConnection = { sendCommand: () => true, close: vi.fn(), setController: vi.fn(), setVideo: vi.fn(), setScreenImage: vi.fn() };
     fleet.attach(deviceId, reconnected);
     expect(reconnected.setController).toHaveBeenCalledWith({ active: true, userName: "Alice", role: "operator" });
+  });
+
+  it("keeps_control_while_a_picture_is_shown_but_not_for_ever", async () => {
+    vi.useFakeTimers();
+    const { fleet, connection, deviceId } = await setup(60_000, 1000);
+    fleet.onCapabilities(deviceId, { protocol: "buddy.v1", model: "Buddy", actions: [], screen: { maxImageBytes: 1000 } });
+    fleet.showImage(deviceId, "/9j/AAAA", alice);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(connection.setController).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect(connection.setController).toHaveBeenLastCalledWith({ active: false, userName: "Alice", role: "operator" });
+    vi.useRealTimers();
   });
 
   it("flags_a_low_battery_as_degraded", async () => {
