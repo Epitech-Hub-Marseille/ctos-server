@@ -21,6 +21,9 @@ import { DeviceRegistry } from "./fleet/registry.js";
 import { loadOrCreateServerIdentity } from "./fleet/serverIdentity.js";
 import { PeopleService } from "./people/peopleService.js";
 import { PhoneService } from "./phone/phoneService.js";
+import { FaceTemplates } from "./recognition/faceTemplates.js";
+import { httpFaceFinder } from "./recognition/finder.js";
+import { RecognitionService } from "./recognition/recognitionService.js";
 
 const MAX_DEVICE_FRAME_BYTES = 64 * 1024;
 const MAX_CONSOLE_FRAME_BYTES = 16 * 1024;
@@ -35,7 +38,10 @@ export async function createRuntime(config: Config, database: Database) {
   const defaultGroups = { ldap: config.ldapGroups, entra: config.entraGroups };
   const groups = await GroupStore.load(database, defaultGroups);
   const sounds = await SoundStore.load(database);
-  const people = await PeopleService.load(database, fleet);
+  const finder = config.visionUrl ? httpFaceFinder(config.visionUrl) : null;
+  const faces = await FaceTemplates.load(database, finder !== null);
+  const people = await PeopleService.load(database, fleet, faces);
+  const recognition = new RecognitionService(fleet, people, faces, finder);
   const phones = PhoneService.load(database, fleet);
   const voice = config.voiceUrl ? httpVoice(config.voiceUrl) : null;
   const announcements = new AnnouncementService(fleet, (id) => people.list().find((person) => person.id === id)?.name, voice);
@@ -72,7 +78,7 @@ export async function createRuntime(config: Config, database: Database) {
     people.purge().catch((error: unknown) => log("database.error", { cause: String(error) }));
   }, PEOPLE_PURGE_INTERVAL_MS).unref();
   server.on("close", () => clearInterval(purge));
-  attachDeviceGateway({ wss: deviceWss, registry, fleet, people, serverPrivateKey: identity.privateKey, trustProxyHops: config.trustProxyHops });
+  attachDeviceGateway({ wss: deviceWss, registry, fleet, people, recognition, serverPrivateKey: identity.privateKey, trustProxyHops: config.trustProxyHops });
 
   server.on("upgrade", (request, socket, head) => {
     const { pathname } = new URL(request.url ?? "/", "http://localhost");

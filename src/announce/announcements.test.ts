@@ -2,7 +2,7 @@ import type { Role } from "@ctos/contract";
 import { describe, expect, it } from "vitest";
 import type { DeviceActivity, DeviceFrame, FleetService } from "../fleet/fleet.js";
 import { AnnouncementService } from "./announcementService.js";
-import { Announcer, REPEAT_QUIET_MS, SAME_PERSON_QUIET_MS } from "./announcer.js";
+import { Announcer, MOVEMENT_QUIET_MS, REPEAT_QUIET_MS, SAME_PERSON_QUIET_MS } from "./announcer.js";
 import { onAir } from "./radio.js";
 import { sentences, spoken, typed } from "./sentences.js";
 
@@ -61,6 +61,33 @@ describe("importance", () => {
     expect(announcer.announcementFor(failure)).toBeNull();
     clock.now = REPEAT_QUIET_MS;
     expect(announcer.announcementFor(failure)).not.toBeNull();
+  });
+});
+
+describe("movement", () => {
+  const movement: DeviceActivity = { kind: "movement", deviceId: "dev-1", actor: "Ada Martin" };
+
+  it("is_announced_when_driving_starts_again_though_control_was_announced_long_before", () => {
+    const { clock, announcer } = setUp();
+    announcer.announcementFor(override);
+    clock.now = 60_000;
+    expect(announcer.announcementFor(movement))
+      .toEqual({ sentence: "C T O S. Remote override. Ada Martin is moving this unit.", isImportant: true });
+  });
+  it("is_announced_once_for_a_drive_and_again_after_standing_still", () => {
+    const { clock, announcer } = setUp();
+    expect(announcer.announcementFor(movement)).not.toBeNull();
+    clock.now = MOVEMENT_QUIET_MS - 1;
+    expect(announcer.announcementFor(movement)).toBeNull();
+    clock.now += MOVEMENT_QUIET_MS - 1;
+    expect(announcer.announcementFor(movement)).toBeNull();
+    clock.now += MOVEMENT_QUIET_MS;
+    expect(announcer.announcementFor(movement)).not.toBeNull();
+  });
+  it("adds_nothing_to_the_line_of_the_drive_that_took_control", () => {
+    const { announcer } = setUp();
+    announcer.announcementFor(override);
+    expect(announcer.announcementFor(movement)).toBeNull();
   });
 });
 

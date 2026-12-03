@@ -6,6 +6,10 @@ export const SAME_PERSON_QUIET_MS = 10 * 60_000;
 /** Repeats of the other lines, for example a switch pressed twice. */
 export const REPEAT_QUIET_MS = 60_000;
 export const ENROLMENT_QUIET_MS = 30_000;
+/** Driving again after standing still this long is announced again. */
+export const MOVEMENT_QUIET_MS = 30_000;
+/** A drive that takes control is already covered by the line saying so. */
+const OVERRIDE_COVERS_MS = 10_000;
 
 export interface Announcement {
   sentence: string;
@@ -31,7 +35,9 @@ export class Announcer {
     const { deviceId } = activity;
     switch (activity.kind) {
       case "override":
-        return this.unlessRecent(`control ${deviceId} ${activity.actor}`, SAME_PERSON_QUIET_MS, important(sentences.override(activity.actor, activity.role)));
+        return this.announcementForOverride(activity);
+      case "movement":
+        return this.announcementForMovement(activity);
       case "released":
         // Control is released after half a minute of silence and taken again by the next command.
         this.heard.set(`control ${deviceId} ${activity.actor}`, this.now());
@@ -46,6 +52,18 @@ export class Announcer {
       case "failure":
         return this.unlessRecent(`failure ${deviceId} ${activity.label}`, REPEAT_QUIET_MS, important(sentences.failure(activity.label, activity.reason)));
     }
+  }
+
+  private announcementForOverride({ deviceId, actor, role }: Extract<DeviceActivity, { kind: "override" }>): Announcement | null {
+    const announcement = this.unlessRecent(`control ${deviceId} ${actor}`, SAME_PERSON_QUIET_MS, important(sentences.override(actor, role)));
+    if (announcement) this.heard.set(`taken ${deviceId} ${actor}`, this.now());
+    return announcement;
+  }
+
+  /** Asking refreshes the quiet time, so one long drive is announced once, at its start. */
+  private announcementForMovement({ deviceId, actor }: Extract<DeviceActivity, { kind: "movement" }>): Announcement | null {
+    const announcement = this.unlessRecent(`moving ${deviceId} ${actor}`, MOVEMENT_QUIET_MS, important(sentences.movement(actor)));
+    return this.isRecent(`taken ${deviceId} ${actor}`, OVERRIDE_COVERS_MS) ? null : announcement;
   }
 
   private announcementForCommand({ deviceId, action, params }: Extract<DeviceActivity, { kind: "command" }>): Announcement | null {

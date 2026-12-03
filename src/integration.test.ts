@@ -393,7 +393,7 @@ describe("screen images", () => {
     expect((await put(deviceId, tokens.viewer, picture)).status).toBe(403);
     expect((await put(deviceId, tokens.operator, "PHN2Zy8+")).status).toBe(400);
     expect((await put(deviceId, tokens.operator, "/9j/" + "A".repeat(200_000))).status).toBe(400);
-    expect((await put(deviceId, tokens.operator, "/9j/" + "A".repeat(500_000))).status).toBe(413);
+    expect((await put(deviceId, tokens.operator, "/9j/" + "A".repeat(3_000_000))).status).toBe(413);
   });
 
   it("keeps_the_connection_history_of_a_device", async () => {

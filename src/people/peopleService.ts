@@ -4,6 +4,7 @@ import { MAX_SYNCED_PEOPLE, type DeviceMessage } from "@ctos/contract/link";
 import { HttpError } from "../auth/errors.js";
 import type { Collection, Database } from "../db/database.js";
 import type { FleetService } from "../fleet/fleet.js";
+import type { FaceTemplates } from "../recognition/faceTemplates.js";
 import { log } from "../log.js";
 
 /** Consent runs out after this long, and everything about the person is deleted. */
@@ -28,19 +29,33 @@ export class PeopleService {
     private readonly collection: Collection<Person>,
     private people: Person[],
     private readonly fleet: FleetService,
+    private readonly faces: FaceTemplates,
     private readonly now: () => number,
   ) {}
 
-  static async load(database: Database, fleet: FleetService, now: () => number = Date.now): Promise<PeopleService> {
+  static async load(database: Database, fleet: FleetService, faces: FaceTemplates, now: () => number = Date.now): Promise<PeopleService> {
     const collection = database.collection<Person>("people");
-    const service = new PeopleService(collection, await collection.all(), fleet, now);
+    const service = new PeopleService(collection, await collection.all(), fleet, faces, now);
     fleet.onDeviceReady((deviceId) => service.sync(deviceId));
     await service.purge();
     return service;
   }
 
   list(): Person[] {
-    return this.people.filter((person) => !this.isOver(person)).sort((a, b) => a.name.localeCompare(b.name));
+    const current = this.people.filter((person) => !this.isOver(person)).sort((a, b) => a.name.localeCompare(b.name));
+    if (!this.faces.isRecognising) return current;
+    return current.map((person) => ({ ...person, hasServerFace: this.faces.of(person.id) !== undefined }));
+  }
+
+  /** The people a device may recognise. */
+  enrolledOn(deviceId: string): string[] {
+    return this.list().filter((person) => person.status === "enrolled" && person.deviceIds.includes(deviceId)).map((person) => person.id);
+  }
+
+  /** Whether this device is showing the question about this person right now. */
+  isAsking(deviceId: string, personId: string): boolean {
+    const asked = this.asking.get(deviceId);
+    return asked?.personId === personId && this.now() <= asked.until;
   }
 
   /** Adds a person and asks for their consent on a device. Throws HttpError. */
@@ -82,6 +97,7 @@ export class PeopleService {
     }
     this.asking.delete(deviceId);
     const person = this.people.find((candidate) => candidate.id === answer.personId);
+    if (answer.outcome !== "accepted" || !person) this.faces.discard(deviceId);
     if (!person) return this.sync(deviceId); // deleted while the question was on the screen
     if (answer.outcome === "accepted") await this.accept(person, deviceId, answer.photo);
     else if (person.status === "pending") await this.drop(person); // nothing is kept about someone who did not accept
@@ -114,7 +130,7 @@ export class PeopleService {
     const people = this.list()
       .filter((person) => person.status === "enrolled" && person.deviceIds.includes(deviceId))
       .map(({ id, name, role, expiresAt }) => ({ personId: id, name, role, expiresAt: expiresAt! }));
-    this.fleet.sendToDevice(deviceId, { type: "people.sync", payload: { people } });
+    this.fleet.sendToDevice(deviceId, { type: "people.sync", payload: { people, recognises: this.faces.isRecognising } });
   }
 
   private syncAll(deviceIds: string[]): void {
@@ -131,6 +147,7 @@ export class PeopleService {
     person.photo = photo ?? person.photo;
     if (!person.deviceIds.includes(deviceId)) person.deviceIds.push(deviceId);
     await this.collection.put(person.id, person);
+    await this.faces.keep(deviceId, person.id);
   }
 
   private ask(deviceId: string, person: Person, requestedBy: string): void {
@@ -166,5 +183,6 @@ export class PeopleService {
   private async drop(person: Person): Promise<void> {
     this.people = this.people.filter((candidate) => candidate !== person);
     await this.collection.delete(person.id);
+    await this.faces.forget(person.id);
   }
 }
