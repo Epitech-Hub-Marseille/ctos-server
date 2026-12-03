@@ -30,9 +30,9 @@ describe("crushed", () => {
 describe("onAir", () => {
   const speech = toPcm(tone(800));
 
-  it("sends_the_voice_louder_than_it_came_without_reaching_full_scale", () => {
+  it("sends_the_voice_at_its_set_level_whatever_level_it_came_in_at", () => {
     const sent = fromPcm(onAir(speech, false));
-    expect(decibels(sent.subarray(samplesIn(200), samplesIn(900)))).toBeGreaterThan(-19);
+    expect(decibels(sent.subarray(samplesIn(200), samplesIn(900)))).toBeCloseTo(-23, 0);
     expect(Math.max(...sent.map(Math.abs))).toBeLessThan(1);
   });
 
@@ -40,7 +40,7 @@ describe("onAir", () => {
     const important = fromPcm(onAir(speech, true));
     const ordinary = fromPcm(onAir(speech, false));
     expect(important.length - ordinary.length).toBe(buzz().length - samplesIn(45));
-    expect(decibels(important.subarray(0, samplesIn(100)))).toBeGreaterThan(-18);
-    expect(decibels(ordinary.subarray(0, samplesIn(40)))).toBeLessThan(-24);
+    expect(decibels(important.subarray(0, samplesIn(100)))).toBeGreaterThan(-24);
+    expect(decibels(ordinary.subarray(0, samplesIn(40)))).toBeLessThan(-30);
   });
 });

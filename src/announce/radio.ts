@@ -11,14 +11,17 @@ const CRUSH_STEPS = 20;
 /** Each sample kept is repeated this often, 2 halving the sample rate of the voice. */
 const CRUSH_HOLD = 2;
 
-/** The level the voice is sent at, in dB below full scale. The speech service delivers about -20. */
-const VOICE_DB = -17;
-const HISS_DB = -48;
+/**
+ * The level the voice is sent at, in dB below full scale. The speech service delivers about -20, and
+ * the robot plays announcements at its full media volume, so this is set by ear. 6 less is half.
+ */
+const VOICE_DB = -23;
+const HISS_DB = -54;
 const KEY_UP_MS = 45;
-const KEY_UP_DB = -27;
+const KEY_UP_DB = -33;
 const GAP_MS = 70;
 const SQUELCH_MS = 120;
-const SQUELCH_DB = -24;
+const SQUELCH_DB = -30;
 
 /** Fewer loudness steps and fewer samples, for a digital grit. Takes samples between -1 and 1. */
 export function crushed(samples: Float64Array): Float64Array {
