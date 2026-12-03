@@ -6,7 +6,8 @@ import {
   ServerHandshake, parseAuth, parseDeviceMessage, parseHello, type DeviceMessage, type SecureChannel,
 } from "@ctos/contract/link";
 import { log } from "../log.js";
-import type { Controller, FleetService, DeviceConnection } from "./fleet.js";
+import type { PeopleService } from "../people/peopleService.js";
+import type { Controller, DeviceFrame, FleetService, DeviceConnection } from "./fleet.js";
 import { SlidingWindowLimiter } from "./limiter.js";
 import type { DeviceRegistry } from "./registry.js";
 
@@ -23,17 +24,11 @@ export function clientAddress(request: IncomingMessage, trustProxyHops: number):
   return forwarded[forwarded.length - trustProxyHops] ?? direct;
 }
 
-type DeviceFrame = {
-  type:
-    | "session.ready" | "command" | "video.start" | "video.stop" | "session.controller" | "screen.image" | "screen.clear"
-    | "audio.talk" | "audio.clip" | "audio.stop";
-  payload: unknown;
-};
-
 interface GatewayOptions {
   wss: WebSocketServer;
   registry: DeviceRegistry;
   fleet: FleetService;
+  people: PeopleService;
   serverPrivateKey: string;
   trustProxyHops: number;
 }
@@ -42,13 +37,13 @@ interface GatewayOptions {
  * Device endpoint. Runs the signed key exchange from ADR 0002, then exchanges encrypted frames.
  * Every failure before the session is ready closes with 4401 so a probe learns nothing.
  */
-export function attachDeviceGateway({ wss, registry, fleet, serverPrivateKey, trustProxyHops }: GatewayOptions): void {
+export function attachDeviceGateway({ wss, registry, fleet, people, serverPrivateKey, trustProxyHops }: GatewayOptions): void {
   const limiter = new SlidingWindowLimiter(HANDSHAKES_PER_MINUTE, 60_000);
 
   wss.on("connection", (socket: WebSocket, request: IncomingMessage) => {
     const address = clientAddress(request, trustProxyHops);
     if (!limiter.allow(address)) return socket.close(CloseCode.RateLimited);
-    new DeviceSession(socket, address, registry, fleet, serverPrivateKey).start();
+    new DeviceSession(socket, address, registry, fleet, people, serverPrivateKey).start();
   });
 }
 
@@ -70,6 +65,7 @@ class DeviceSession implements DeviceConnection {
     private readonly address: string,
     private readonly registry: DeviceRegistry,
     private readonly fleet: FleetService,
+    private readonly people: PeopleService,
     serverPrivateKey: string,
   ) {
     this.handshake = new ServerHandshake(serverPrivateKey);
@@ -163,6 +159,9 @@ class DeviceSession implements DeviceConnection {
     else if (message.type === "telemetry") this.fleet.onTelemetry(deviceId, this.withRoundTrip(message.payload));
     else if (message.type === "video.frame") this.fleet.onVideoFrame(deviceId, message.payload);
     else if (message.type === "audio.frame") this.fleet.onAudioFrame(deviceId, message.payload);
+    else if (message.type === "people.enrolment") {
+      this.people.onEnrolment(deviceId, message.payload).catch((error: unknown) => log("database.error", { deviceId, cause: String(error) }));
+    }
     else this.fleet.onCommandResult(deviceId, message.payload);
   }
 
@@ -177,7 +176,7 @@ class DeviceSession implements DeviceConnection {
     this.pingSentAt = 0;
   }
 
-  private sendFrame(frame: DeviceFrame): boolean {
+  sendFrame(frame: DeviceFrame): boolean {
     if (!this.channel || this.socket.readyState !== this.socket.OPEN) return false;
     const envelope = { v: LINK_VERSION, id: randomUUID(), ts: Date.now(), seq: ++this.sendSeq, ...frame };
     this.socket.send(this.channel.encrypt(JSON.stringify(envelope)));

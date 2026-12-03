@@ -1,7 +1,10 @@
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
+import { AnnouncementService } from "./announce/announcementService.js";
+import { httpVoice } from "./announce/voice.js";
 import { createApp } from "./app.js";
 import { SoundStore } from "./audio/soundStore.js";
+import { log } from "./log.js";
 import { EntraAuthenticator } from "./auth/entra.js";
 import { GroupStore } from "./auth/groupStore.js";
 import { LdapAuthenticator } from "./auth/ldap.js";
@@ -16,9 +19,12 @@ import { FleetService } from "./fleet/fleet.js";
 import { attachDeviceGateway } from "./fleet/gateway.js";
 import { DeviceRegistry } from "./fleet/registry.js";
 import { loadOrCreateServerIdentity } from "./fleet/serverIdentity.js";
+import { PeopleService } from "./people/peopleService.js";
+import { PhoneService } from "./phone/phoneService.js";
 
 const MAX_DEVICE_FRAME_BYTES = 64 * 1024;
 const MAX_CONSOLE_FRAME_BYTES = 16 * 1024;
+const PEOPLE_PURGE_INTERVAL_MS = 60_000;
 
 /** Builds every part of the server without listening, so tests can start it on any port. */
 export async function createRuntime(config: Config, database: Database) {
@@ -29,6 +35,10 @@ export async function createRuntime(config: Config, database: Database) {
   const defaultGroups = { ldap: config.ldapGroups, entra: config.entraGroups };
   const groups = await GroupStore.load(database, defaultGroups);
   const sounds = await SoundStore.load(database);
+  const people = await PeopleService.load(database, fleet);
+  const phones = PhoneService.load(database, fleet);
+  const voice = config.voiceUrl ? httpVoice(config.voiceUrl) : null;
+  const announcements = new AnnouncementService(fleet, (id) => people.list().find((person) => person.id === id)?.name, voice);
   const localUsers = parseLocalUsers(config.localUsers);
   const accounts = new LocalAccounts(database.collection<LocalAccount>("accounts"));
   const temporaryPasswords = await accounts.synchronize(localUsers);
@@ -40,6 +50,9 @@ export async function createRuntime(config: Config, database: Database) {
     registry,
     groups,
     sounds,
+    people,
+    phones,
+    announcements,
     local: localUsers.length > 0 ? accounts : null,
     ldap: config.ldap && { authenticator: new LdapAuthenticator(config.ldap, () => groups.roleGroups("ldap")), name: config.ldap.name },
     entra: config.entra && { authenticator: new EntraAuthenticator(config.entra, () => groups.roleGroups("entra")), name: config.entra.name },
@@ -55,7 +68,11 @@ export async function createRuntime(config: Config, database: Database) {
   const consoleWss = new WebSocketServer({ noServer: true, maxPayload: MAX_CONSOLE_FRAME_BYTES });
   const deviceWss = new WebSocketServer({ noServer: true, maxPayload: MAX_DEVICE_FRAME_BYTES });
   attachConsoleHub(consoleWss, sessions, fleet);
-  attachDeviceGateway({ wss: deviceWss, registry, fleet, serverPrivateKey: identity.privateKey, trustProxyHops: config.trustProxyHops });
+  const purge = setInterval(() => {
+    people.purge().catch((error: unknown) => log("database.error", { cause: String(error) }));
+  }, PEOPLE_PURGE_INTERVAL_MS).unref();
+  server.on("close", () => clearInterval(purge));
+  attachDeviceGateway({ wss: deviceWss, registry, fleet, people, serverPrivateKey: identity.privateKey, trustProxyHops: config.trustProxyHops });
 
   server.on("upgrade", (request, socket, head) => {
     const { pathname } = new URL(request.url ?? "/", "http://localhost");

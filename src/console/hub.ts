@@ -18,6 +18,7 @@ function deviceIdOf(message: ServerMessage): string | null {
     case "command.update": return message.command.deviceId;
     case "video.frame": return message.deviceId;
     case "audio.frame": return message.deviceId;
+    case "people.update": return message.deviceId;
     default: return null;
   }
 }
@@ -45,6 +46,7 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
         if (watching.has(deviceId) && socket.bufferedAmount < MAX_BUFFERED_VIDEO_BYTES) send(message);
         return;
       }
+      if (message.type === "people.update" && user.role === "viewer") return; // viewers do not see people
       if (subscribed.has(deviceId)) send(message);
     });
 
@@ -84,7 +86,7 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
           // Camera feeds are more sensitive than telemetry, so viewers do not get them.
           if (user.role === "viewer") throw new HttpError(403, "forbidden", "Your role cannot watch video");
           videoGate.join(message.deviceId);
-          fleet.watchVideo(message.deviceId, watcherId, user.username);
+          fleet.watchVideo(message.deviceId, watcherId, user.username, user.displayName);
           watching.add(message.deviceId);
         } catch (error) {
           const known = error instanceof HttpError ? error : null;
