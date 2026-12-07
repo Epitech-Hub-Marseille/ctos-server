@@ -114,6 +114,18 @@ describe("ClearanceService", () => {
     units.splice(-3);
   });
 
+  it("hides_who_works_only_in_locked_departments_except_from_themselves", async () => {
+    const { clearance, low } = await setUp();
+    units.push({ id: "vault", kind: "department", name: "Vault", requiredLevelIds: [low.id] });
+    const member = (id: string, departmentIds: string[]) =>
+      ({ id, name: id, email: `${id}@x.org`, departmentIds, departments: departmentIds, projects: [] }) as unknown as Person;
+    const people = [member("hidden", ["vault"]), member("also-open", ["vault", "sec"]), member("me", ["vault"])];
+    const seen = clearance.redactPeople(user("operator", "me@x.org"), people);
+    units.pop();
+    expect(seen.map((person) => person.name).sort()).toEqual(["Restricted", "also-open", "me"]);
+    expect(JSON.stringify(seen.find((person) => person.restricted))).not.toContain("@x.org");
+  });
+
   it("refuses_two_required_levels_of_one_kind", async () => {
     const { clearance, low, high } = await setUp();
     expect(() => clearance.checkRequirement([low.id, high.id])).toThrow(/at most one level/);

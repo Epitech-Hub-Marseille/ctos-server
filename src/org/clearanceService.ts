@@ -27,6 +27,12 @@ export interface ClearanceContext {
   onChanged(): void;
 }
 
+/** What is left of a profile the reader may not know: enough to show that somebody is there. */
+const anonymous = ({ id, departmentIds }: Person): Person => ({
+  id, departmentIds, name: RESTRICTED_NAME, restricted: true, departments: [RESTRICTED_NAME], role: "normal",
+  projects: [], systems: [], details: [], links: [], deviceIds: [], status: "profile", createdBy: "", createdAt: "",
+});
+
 /** Who someone is, as far as grants are concerned. */
 interface Holder {
   role?: Role;
@@ -99,7 +105,10 @@ export class ClearanceService {
     return units.sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** Profiles as this user may read them: they repeat the names of departments, projects and sites. */
+  /**
+   * Profiles as this user may read them. Someone who only belongs to locked departments is not named,
+   * and the names of locked departments, projects and sites are replaced on everyone else.
+   */
   redactPeople(user: SessionUser, people: Person[]): Person[] {
     const locked = this.context.units().filter((unit) => !this.canView(user, unit));
     if (locked.length === 0) return people;
@@ -112,8 +121,16 @@ export class ClearanceService {
     const withoutSite = (label: string) =>
       lockedSites.reduce((text, site) => text.replace(`(${site})`, `(${RESTRICTED_NAME})`), label);
 
-    return people.map((person) => ({
+    const ownAddress = user.email?.toLowerCase();
+    const isHidden = (person: Person) =>
+      person.departmentIds.length > 0
+      && person.departmentIds.every((id) => lockedIds.has(id))
+      && !(ownAddress && person.email?.toLowerCase() === ownAddress);
+    const hiddenIds = new Set(people.filter(isHidden).map((person) => person.id));
+
+    const redacted = people.map((person): Person => (hiddenIds.has(person.id) ? anonymous(person) : {
       ...person,
+      ...(person.managerId && hiddenIds.has(person.managerId) ? { managerName: RESTRICTED_NAME } : {}),
       departments: unique(person.departments.map((label, index) =>
         lockedIds.has(person.departmentIds[index]!) ? RESTRICTED_NAME : withoutSite(label))),
       projects: unique(person.projects.map((name) => (lockedProjects.has(name.toLowerCase()) ? RESTRICTED_NAME : name))),
@@ -121,6 +138,8 @@ export class ClearanceService {
         ? { clearances: person.clearances.map((held) => (held.site && lockedSites.includes(held.site) ? { ...held, site: RESTRICTED_NAME } : held)) }
         : {}),
     }));
+    // Sorted again, as for units: the position in the list would hint at the name.
+    return redacted.sort((a, b) => a.name.localeCompare(b.name));
   }
 
   requireView(user: SessionUser, unitId: string): void {
