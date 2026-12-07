@@ -114,6 +114,15 @@ export class PeopleService {
     return this.view(person);
   }
 
+  /** Follows a department being renamed or, without a new name, deleted. */
+  async renameDepartment(oldName: string, newName: string | undefined): Promise<void> {
+    const wanted = oldName.toLowerCase();
+    for (const person of this.people.filter((candidate) => candidate.departments.some((name) => name.toLowerCase() === wanted))) {
+      person.departments = [...new Set(person.departments.flatMap((name) => (name.toLowerCase() !== wanted ? [name] : newName ? [newName] : [])))];
+      await this.collection.put(person.id, person);
+    }
+  }
+
   /** Asks the person for consent on a device. Throws HttpError. */
   async enrol(personId: string, deviceId: string, actor: { username: string; displayName: string }): Promise<void> {
     const person = this.require(personId);

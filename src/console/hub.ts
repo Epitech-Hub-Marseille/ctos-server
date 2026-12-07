@@ -41,6 +41,10 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
         if (user.role !== "viewer" || message.alert.category !== "people") send(message);
         return;
       }
+      if (message.type === "znos.changed") {
+        if (user.role !== "viewer") send(message);
+        return;
+      }
       const deviceId = deviceIdOf(message);
       if (!deviceId) return;
       if (message.type === "video.frame") {

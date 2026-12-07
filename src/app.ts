@@ -21,6 +21,9 @@ import type { PeopleService } from "./people/peopleService.js";
 import type { ProfileRequests } from "./people/profileRequests.js";
 import type { PhoneService } from "./phone/phoneService.js";
 import { log } from "./log.js";
+import type { InfrastructureService } from "./org/infrastructureService.js";
+import type { OrgService } from "./org/orgService.js";
+import { LARGE_ORG_BODIES, organisationRoutes } from "./org/routes.js";
 
 export interface AppDependencies {
   sessions: SessionService;
@@ -30,6 +33,8 @@ export interface AppDependencies {
   sounds: SoundStore;
   people: PeopleService;
   alerts: AlertService;
+  org: OrgService;
+  infrastructure: InfrastructureService;
   profileRequests: ProfileRequests;
   announcements: AnnouncementService;
   phones: PhoneService;
@@ -109,7 +114,7 @@ export function createApp(deps: AppDependencies) {
   const parseSmallBody = express.json({ limit: "16kb" });
   // Pictures and sounds are larger. Their routes parse the body themselves, after the session has been checked.
   const isLargeUpload = (req: Request) =>
-    SCREEN_IMAGE_PATH.test(req.path) || (req.method === "POST" && SOUND_UPLOAD_PATH.test(req.path));
+    SCREEN_IMAGE_PATH.test(req.path) || LARGE_ORG_BODIES.test(req.path) || (req.method === "POST" && SOUND_UPLOAD_PATH.test(req.path));
   app.use((req, res, next) => (isLargeUpload(req) ? next() : parseSmallBody(req, res, next)));
 
   if (deps.corsOrigin) {
@@ -340,6 +345,8 @@ export function createApp(deps: AppDependencies) {
     await deps.profileRequests.deleteProfile(String(req.params.personId), user(res).username);
     res.sendStatus(204);
   }));
+
+  api.use(organisationRoutes({ org: deps.org, infrastructure: deps.infrastructure, guard }));
 
   // A person's own profile. Any signed-in user, only ever about the address of their session.
   api.get("/me/profile", guard("viewer"), (_req, res) => void res.json(deps.profileRequests.mine(user(res))));

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { DeviceLinkClient, generateIdentity, type DeviceLinkOptions } from "@ctos/contract/link";
-import type { CommandRecord, MyProfile, Person, ProfileRequest, ServerMessage, SessionUser } from "@ctos/contract";
+import type { CommandRecord, MyProfile, OrgUnit, Person, ProfileRequest, ServerMessage, SessionUser } from "@ctos/contract";
 import WebSocket from "ws";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "./config.js";
@@ -564,6 +564,46 @@ describe("people", () => {
     const response = await api("/people", tokens.operator, { method: "POST", body: JSON.stringify(profile()) });
     expect(response.status).toBe(403);
     expect((await api("/people", tokens.viewer)).status).toBe(403);
+  });
+});
+
+describe("organisation and infrastructure", () => {
+  const post = (path: string, body: object, token = tokens.admin) => api(path, token, { method: "POST", body: JSON.stringify(body) });
+  const unit = async (body: object) => (await (await post("/org/units", body)).json()) as OrgUnit;
+  const put = (path: string, body: object, token = tokens.admin) => api(path, token, { method: "PUT", body: JSON.stringify(body) });
+
+  it("places_departments_in_sites_and_renames_them_on_profiles", async () => {
+    const region = await unit({ kind: "region", name: "South" });
+    const site = await unit({ kind: "site", name: "Marseille", parentId: region.id });
+    const department = await unit({ kind: "department", name: "Studio", parentId: site.id });
+    expect((await post("/org/units", { kind: "department", name: "Nowhere", parentId: region.id })).status).toBe(400);
+    const person = (await (await post("/people", { name: "Jo", email: "jo@example.org", role: "normal", departments: ["Studio"] })).json()) as Person;
+    await put(`/org/units/${department.id}`, { kind: "department", name: "Media lab", parentId: site.id });
+    const people = (await (await api("/people", tokens.operator)).json()) as Person[];
+    expect(people.find((candidate) => candidate.id === person.id)!.departments).toEqual(["Media lab"]);
+  });
+
+  it("saves_equipment_with_a_version_and_refuses_a_stale_or_impossible_save", async () => {
+    const site = await unit({ kind: "site", name: "Nice" });
+    const path = `/sites/${site.id}/infrastructure`;
+    const assets = [{ id: "r1", kind: "rack", name: "Rack", units: 12 }, { id: "s1", kind: "server", name: "NAS", rackId: "r1", unit: 1 }];
+    expect((await put(path, { version: 0, assets, links: [], zones: [] })).status).toBe(200);
+    expect((await put(path, { version: 0, assets: [], links: [], zones: [] })).status).toBe(409);
+    const impossible = [...assets, { id: "s2", kind: "server", name: "Web", rackId: "r1", unit: 1 }];
+    expect((await put(path, { version: 1, assets: impossible, links: [], zones: [] })).status).toBe(400);
+    expect((await put(path, { version: 1, assets, links: [], zones: [] }, tokens.operator)).status).toBe(403);
+    expect((await api(path, tokens.viewer)).status).toBe(403);
+  });
+
+  it("keeps_only_real_pictures_as_plans_and_deletes_everything_with_the_site", async () => {
+    const site = await unit({ kind: "site", name: "Toulon" });
+    expect((await post(`/sites/${site.id}/plans`, { name: "Bad", image: Buffer.from("<svg/>").toString("base64") })).status).toBe(400);
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(40_000)]).toString("base64");
+    const plan = (await (await post(`/sites/${site.id}/plans`, { name: "Ground floor", image: png })).json()) as { id: string };
+    expect(((await (await api(`/plans/${plan.id}/image`, tokens.operator)).json()) as { image: string }).image).toBe(png);
+    await api(`/org/units/${site.id}`, tokens.admin, { method: "DELETE" });
+    expect((await api(`/plans/${plan.id}/image`, tokens.operator)).status).toBe(404);
+    expect((await api(`/sites/${site.id}/infrastructure`, tokens.operator)).status).toBe(404);
   });
 });
 

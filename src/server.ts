@@ -21,6 +21,8 @@ import { attachDeviceGateway } from "./fleet/gateway.js";
 import { DeviceRegistry } from "./fleet/registry.js";
 import { loadOrCreateServerIdentity } from "./fleet/serverIdentity.js";
 import { AccountDirectory, type SeenAccount } from "./people/accountDirectory.js";
+import { InfrastructureService } from "./org/infrastructureService.js";
+import { OrgService } from "./org/orgService.js";
 import { PeopleService } from "./people/peopleService.js";
 import { ProfileRequests } from "./people/profileRequests.js";
 import { PhoneService } from "./phone/phoneService.js";
@@ -49,6 +51,15 @@ export async function createRuntime(config: Config, database: Database) {
     void directory.record(seen).catch((error: unknown) => log("database.error", { cause: String(error) }));
   const people = await PeopleService.load(database, fleet, faces, directory);
   const alerts = await AlertService.load(database, fleet);
+  const changed = (siteId?: string) => fleet.announce({ type: "znos.changed", siteId });
+  // The two know each other: a site must exist to hold equipment, and deleting it removes the equipment.
+  let org: OrgService;
+  const infrastructure = await InfrastructureService.load(database, (siteId) => org.isSite(siteId), changed);
+  org = await OrgService.load(database, {
+    onDepartment: (oldName, newName) => people.renameDepartment(oldName, newName),
+    onSiteDeleted: (siteId) => infrastructure.removeSite(siteId),
+    onChanged: () => changed(),
+  });
   const profileRequests = await ProfileRequests.load(database, people, (text, severity) => alerts.recordPeople(text, severity));
   const recognition = new RecognitionService(fleet, people, faces, finder);
   const phones = PhoneService.load(database, fleet);
@@ -67,6 +78,8 @@ export async function createRuntime(config: Config, database: Database) {
     sounds,
     people,
     alerts,
+    org,
+    infrastructure,
     profileRequests,
     phones,
     announcements,
