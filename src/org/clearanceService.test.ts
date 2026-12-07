@@ -16,7 +16,7 @@ async function setUp() {
   const clearance = await ClearanceService.load(new MemoryDatabase(), context);
   const kind = await clearance.applyPreset("corporate", "root");
   const [low, mid, high] = clearance.scheme().levels;
-  const locked = (levelId: string, id = "mrs") => ({ ...units.find((u) => u.id === id)!, requiredLevelId: levelId });
+  const locked = (levelId: string, id = "mrs") => ({ ...units.find((u) => u.id === id)!, requiredLevelIds: [levelId] });
   return { clearance, kind, low: low!, mid: mid!, high: high!, locked };
 }
 
@@ -65,6 +65,21 @@ describe("ClearanceService", () => {
     await clearance.grant({ levelId: low.id, subject: "role", subjectId: "operator" }, "root");
     expect(clearance.canView(user("operator"), locked(low.id))).toBe(true);
     expect(clearance.clearancesOf({ id: "x", departmentIds: [] }, "operator").map((c) => [c.kind, c.code])).toEqual([["Corporate (ISO 27001 style)", "PUB"], ["Epitech Hub", "DIR"]]);
+  });
+
+  it("opens_to_anyone_meeting_one_of_several_required_levels", async () => {
+    const { clearance, high, locked } = await setUp();
+    const hub = await clearance.applyPreset("epitech-hub", "root");
+    const manager = clearance.scheme().levels.find((level) => level.kindId === hub.id && level.code === "RESP")!;
+    const vault = { ...locked(high.id), requiredLevelIds: [high.id, manager.id] };
+    expect(clearance.canView(user("operator"), vault)).toBe(false);
+    await clearance.grant({ levelId: manager.id, subject: "role", subjectId: "operator" }, "root");
+    expect(clearance.canView(user("operator"), vault)).toBe(true);
+  });
+
+  it("refuses_two_required_levels_of_one_kind", async () => {
+    const { clearance, low, high } = await setUp();
+    expect(() => clearance.checkRequirement([low.id, high.id])).toThrow(/at most one level/);
   });
 
   it("allows_the_same_code_in_two_kinds_but_not_twice_in_one", async () => {

@@ -630,7 +630,7 @@ describe("clearance", () => {
     expect((await post("/clearance/presets/numbered")).status).toBe(201);
     const { levels } = (await (await api("/clearance", tokens.admin)).json()) as { levels: Array<{ id: string; rank: number }> };
     expect((await post("/clearance/presets/numbered", {}, tokens.operator)).status).toBe(403);
-    const site = (await (await post("/org/units", { kind: "site", name: "Vault", address: "1 Secret street", requiredLevelId: levels[3]!.id })).json()) as OrgUnit;
+    const site = (await (await post("/org/units", { kind: "site", name: "Vault", address: "1 Secret street", requiredLevelIds: [levels[3]!.id] })).json()) as OrgUnit;
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2]).toString("base64");
     const plan = (await (await post(`/sites/${site.id}/plans`, { name: "B1", image: png })).json()) as { id: string };
     const paths = [`/sites/${site.id}/infrastructure`, `/sites/${site.id}/plans`, `/plans/${plan.id}/image`];

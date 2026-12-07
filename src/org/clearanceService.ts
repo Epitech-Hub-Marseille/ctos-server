@@ -64,12 +64,24 @@ export class ClearanceService {
 
   /** Whether the user may see inside a site, department or project. Admins always may. */
   canView(user: SessionUser, unit: OrgUnit): boolean {
-    if (user.role === "admin" || !unit.requiredLevelId) return true;
-    const required = this.levels.find((level) => level.id === unit.requiredLevelId);
-    if (!required) return false; // a requirement naming a level that is gone stays closed
+    if (user.role === "admin" || !unit.requiredLevelIds?.length) return true;
+    const holder = { role: user.role, person: this.context.personByEmail(user.email) };
     const siteId = unit.kind === "site" ? unit.id : unit.kind === "department" ? unit.parentId : undefined;
-    const held = this.highest({ role: user.role, person: this.context.personByEmail(user.email) }, required.kindId, siteId);
-    return held !== undefined && held.rank >= required.rank;
+    // Any one level opens it. One that no longer exists is met by nobody, so it never opens anything.
+    return unit.requiredLevelIds.some((levelId) => {
+      const required = this.levels.find((level) => level.id === levelId);
+      if (!required) return false;
+      const held = this.highest(holder, required.kindId, siteId);
+      return held !== undefined && held.rank >= required.rank;
+    });
+  }
+
+  /** Two levels of one kind would be pointless: the lower one already lets the higher one in. */
+  checkRequirement(levelIds: string[] = []): void {
+    const kinds = levelIds.map((levelId) => this.requireLevel(levelId).kindId);
+    if (new Set(kinds).size !== kinds.length) {
+      throw new HttpError(400, "invalid_command", "Choose at most one level of each kind");
+    }
   }
 
   /** Units as this user may see them: locked ones keep their name and place in the organisation only. */
@@ -77,7 +89,7 @@ export class ClearanceService {
     return this.context.units().map((unit) =>
       this.canView(user, unit)
         ? unit
-        : { id: unit.id, kind: unit.kind, name: unit.name, parentId: unit.parentId, requiredLevelId: unit.requiredLevelId, restricted: true },
+        : { id: unit.id, kind: unit.kind, name: unit.name, parentId: unit.parentId, requiredLevelIds: unit.requiredLevelIds, restricted: true },
     );
   }
 
@@ -222,7 +234,7 @@ export class ClearanceService {
   }
 
   private isInUse(levelId: string): boolean {
-    return this.grants.some((grant) => grant.levelId === levelId) || this.context.units().some((unit) => unit.requiredLevelId === levelId);
+    return this.grants.some((grant) => grant.levelId === levelId) || this.context.units().some((unit) => unit.requiredLevelIds?.includes(levelId));
   }
 
   private requireSubject({ subject, subjectId }: ClearanceGrantRequest): void {

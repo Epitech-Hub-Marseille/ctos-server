@@ -25,7 +25,14 @@ export class OrgService {
 
   static async load(database: Database, followers: OrgFollowers): Promise<OrgService> {
     const collection = database.collection<OrgUnit>("org_units");
-    return new OrgService(collection, await collection.all(), followers);
+    const units: Array<OrgUnit & { requiredLevelId?: string }> = await collection.all();
+    // Units used to require a single level. Left unconverted, those would open to everyone.
+    for (const unit of units.filter((candidate) => candidate.requiredLevelId)) {
+      unit.requiredLevelIds = [unit.requiredLevelId!];
+      delete unit.requiredLevelId;
+      await collection.put(unit.id, unit);
+    }
+    return new OrgService(collection, units, followers);
   }
 
   list(): OrgUnit[] {

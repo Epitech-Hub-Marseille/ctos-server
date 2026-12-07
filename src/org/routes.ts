@@ -34,7 +34,7 @@ const orgUnit = z.object({
   email: text(254),
   openingHours: text(200),
   links: resourceLinks,
-  requiredLevelId: id.optional(),
+  requiredLevelIds: z.array(id).max(30).optional(),
   documents: z.array(z.object({ title: z.string().trim().min(1).max(120), body: z.string().max(20_000) })).max(20).default([]),
 });
 const port = z.object({
@@ -94,12 +94,18 @@ const param = (req: Request, key: string) => String(req.params[key]);
 /** Organisation, plans and infrastructure: operators read, admins write. */
 export function organisationRoutes({ org, infrastructure: sites, clearance, guard }: Dependencies): Router {
   const router = Router();
+  const parseUnit = (body: unknown) => {
+    const unit = orgUnit.parse(body);
+    clearance.checkRequirement(unit.requiredLevelIds);
+    return unit;
+  };
+
   router.get("/org/units", guard("operator"), (_req, res) => void res.json(clearance.visibleUnits(userOf(res))));
   router.post("/org/units", guard("admin"), express.json({ limit: UNIT_BODY_LIMIT }), handle(async (req, res) => {
-    res.status(201).json(await org.create(orgUnit.parse(req.body), actorOf(res)));
+    res.status(201).json(await org.create(parseUnit(req.body), actorOf(res)));
   }));
   router.put("/org/units/:unitId", guard("admin"), express.json({ limit: UNIT_BODY_LIMIT }), handle(async (req, res) => {
-    res.json(await org.update(param(req, "unitId"), orgUnit.parse(req.body), actorOf(res)));
+    res.json(await org.update(param(req, "unitId"), parseUnit(req.body), actorOf(res)));
   }));
   router.delete("/org/units/:unitId", guard("admin"), handle(async (req, res) => {
     await org.remove(param(req, "unitId"), actorOf(res));
