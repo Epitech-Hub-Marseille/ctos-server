@@ -19,6 +19,7 @@ function deviceIdOf(message: ServerMessage): string | null {
     case "video.frame": return message.deviceId;
     case "audio.frame": return message.deviceId;
     case "people.update": return message.deviceId;
+    case "people.seen": return message.deviceId;
     default: return null;
   }
 }
@@ -35,8 +36,13 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
     const authTimer = setTimeout(() => socket.close(4401), AUTH_TIMEOUT_MS);
 
     const unsubscribe = fleet.subscribe((message) => {
+      if (!user) return;
+      if (message.type === "alert") {
+        if (user.role !== "viewer" || message.alert.category !== "people") send(message);
+        return;
+      }
       const deviceId = deviceIdOf(message);
-      if (!user || !deviceId) return;
+      if (!deviceId) return;
       if (message.type === "video.frame") {
         if (watching.has(deviceId) && videoGate.allows(deviceId, message.key, socket.bufferedAmount)) send(message);
         return;
@@ -46,7 +52,7 @@ export function attachConsoleHub(wss: WebSocketServer, sessions: SessionService,
         if (watching.has(deviceId) && socket.bufferedAmount < MAX_BUFFERED_VIDEO_BYTES) send(message);
         return;
       }
-      if (message.type === "people.update" && user.role === "viewer") return; // viewers do not see people
+      if ((message.type === "people.update" || message.type === "people.seen") && user.role === "viewer") return; // viewers do not see people
       if (subscribed.has(deviceId)) send(message);
     });
 

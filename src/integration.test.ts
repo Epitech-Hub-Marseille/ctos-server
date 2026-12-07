@@ -499,50 +499,89 @@ async function connectSmartDevice() {
 }
 
 describe("people", () => {
-  const addPerson = (deviceId: string, token = tokens.admin) =>
-    api("/people", token, { method: "POST", body: JSON.stringify({ name: "Camille", role: "normal", deviceId }) });
+  let addresses = 0;
+  const profile = () => ({ name: "Camille", email: `camille${addresses++}@example.org`, role: "normal", departments: ["Hub", "Hub"], projects: ["ctOS"] });
+  const createProfile = async (body: object = profile()) =>
+    (await (await api("/people", tokens.admin, { method: "POST", body: JSON.stringify(body) })).json()) as Person;
+  const enrol = (personId: string, deviceId: string) =>
+    api(`/people/${personId}/enrol`, tokens.admin, { method: "POST", body: JSON.stringify({ deviceId }) });
   const listPeople = async () => (await (await api("/people", tokens.operator)).json()) as Person[];
+  const find = async (id: string) => (await listPeople()).find((person) => person.id === id);
 
-  it("enrols_a_person_only_after_the_device_says_they_accepted_and_deletes_them_everywhere", async () => {
+  it("creates_a_profile_without_any_device_and_refuses_a_second_one_for_the_address", async () => {
+    const body = profile();
+    const created = await createProfile(body);
+    expect(created).toMatchObject({ status: "profile", departments: ["Hub"], projects: ["ctOS"], deviceIds: [] });
+    const again = await api("/people", tokens.admin, { method: "POST", body: JSON.stringify({ ...body, email: body.email.toUpperCase() }) });
+    expect(again.status).toBe(400);
+  });
+
+  it("requires_an_email_address", async () => {
+    const response = await api("/people", tokens.admin, { method: "POST", body: JSON.stringify({ name: "No address", role: "normal" }) });
+    expect(response.status).toBe(400);
+  });
+
+  it("enrols_a_face_only_after_the_device_says_they_accepted_and_can_remove_it_keeping_the_profile", async () => {
     const { client, deviceId, latest } = await connectSmartDevice();
-    const created = (await (await addPerson(deviceId)).json()) as Person;
-    expect(created.status).toBe("pending");
+    const created = await createProfile();
+    expect((await enrol(created.id, deviceId)).status).toBe(202);
     await waitFor(() => latest("people.enrol"));
+    expect((await find(created.id))!.status).toBe("pending");
 
     client.sendEnrolment({ personId: created.id, outcome: "accepted", photo: "/9j/AAAA" });
     await waitFor(() => latest("people.sync")?.payload.people.length === 1);
-    const enrolled = (await listPeople()).find((person) => person.id === created.id)!;
+    const enrolled = (await find(created.id))!;
     expect(enrolled).toMatchObject({ status: "enrolled", photo: "/9j/AAAA", deviceIds: [deviceId] });
     const months = (Date.parse(enrolled.expiresAt!) - Date.parse(enrolled.consentedAt!)) / (30 * 24 * 3600_000);
     expect(months).toBeGreaterThan(11.5);
 
-    expect((await api(`/people/${created.id}`, tokens.admin, { method: "DELETE" })).status).toBe(204);
+    expect((await api(`/people/${created.id}/face`, tokens.admin, { method: "DELETE" })).status).toBe(204);
     await waitFor(() => latest("people.sync")?.payload.people.length === 0);
-    expect((await listPeople()).some((person) => person.id === created.id)).toBe(false);
+    expect(await find(created.id)).toMatchObject({ status: "profile", deviceIds: [] });
+    expect((await find(created.id))!.photo).toBeUndefined();
   });
 
-  it("keeps_nothing_about_a_person_who_declines", async () => {
+  it("keeps_the_profile_but_no_face_of_a_person_who_declines", async () => {
     const { client, deviceId, latest } = await connectSmartDevice();
-    const created = (await (await addPerson(deviceId)).json()) as Person;
+    const created = await createProfile();
+    await enrol(created.id, deviceId);
     await waitFor(() => latest("people.enrol"));
+    const syncsBefore = latest("people.sync");
     client.sendEnrolment({ personId: created.id, outcome: "declined" });
-    await waitFor(() => latest("people.sync"));
-    expect((await listPeople()).some((person) => person.id === created.id)).toBe(false);
+    await waitFor(() => latest("people.sync") !== syncsBefore);
+    expect(await find(created.id)).toMatchObject({ status: "profile", deviceIds: [] });
   });
 
   it("ignores_an_acceptance_nobody_asked_for", async () => {
     const { client, deviceId, latest } = await connectSmartDevice();
-    const syncs = () => latest("people.sync");
-    await waitFor(syncs);
+    await waitFor(() => latest("people.sync"));
     client.sendEnrolment({ personId: "ppl-000000000000", outcome: "accepted" });
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect((await listPeople()).some((person) => person.deviceIds.includes(deviceId))).toBe(false);
   });
 
   it("is_managed_by_admins_and_hidden_from_viewers", async () => {
-    const { deviceId } = await connectSmartDevice();
-    expect((await addPerson(deviceId, tokens.operator)).status).toBe(403);
+    const response = await api("/people", tokens.operator, { method: "POST", body: JSON.stringify(profile()) });
+    expect(response.status).toBe(403);
     expect((await api("/people", tokens.viewer)).status).toBe(403);
+  });
+});
+
+describe("alerts", () => {
+  const read = async (token: string) => (await (await api("/alerts", token)).json()) as Array<{ text: string; category: string; severity: string }>;
+
+  it("keeps_a_door_override_even_when_nothing_can_announce_it", async () => {
+    await api("/announcements", tokens.operator, { method: "POST", body: JSON.stringify({ kind: "door_override", subject: "Lab door" }) });
+    expect((await read(tokens.viewer))[0]).toMatchObject({ category: "override", severity: "warning", text: "Door override: Lab door, by operator" });
+  });
+
+  it("hides_alerts_about_people_from_viewers", async () => {
+    const { deviceId, latest } = await connectSmartDevice();
+    const created = (await (await api("/people", tokens.admin, { method: "POST", body: JSON.stringify({ name: "Dana", email: "dana@example.org", role: "normal" }) })).json()) as Person;
+    await api(`/people/${created.id}/enrol`, tokens.admin, { method: "POST", body: JSON.stringify({ deviceId }) });
+    await waitFor(() => latest("people.enrol"));
+    expect((await read(tokens.operator)).some((alert) => alert.category === "people")).toBe(true);
+    expect((await read(tokens.viewer)).some((alert) => alert.category === "people")).toBe(false);
   });
 });
 

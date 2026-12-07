@@ -2,6 +2,7 @@ import type { SessionUser } from "@ctos/contract";
 import { Client } from "ldapts";
 import type { LdapConfig, RoleGroups } from "../config.js";
 import { log } from "../log.js";
+import type { SeenAccount } from "../people/accountDirectory.js";
 import { HttpError } from "./errors.js";
 import { roleForGroups } from "./roles.js";
 
@@ -37,6 +38,7 @@ export class LdapAuthenticator {
         // TLS options on a plain ldap:// URL make the client attempt TLS and the connection drops.
         ...(config.url.startsWith("ldaps://") ? { tlsOptions: { rejectUnauthorized: config.rejectUnauthorized } } : {}),
       }),
+    private readonly observe: (account: SeenAccount) => void = () => undefined,
   ) {}
 
   async authenticate(username: string, password: string): Promise<SessionUser> {
@@ -54,6 +56,7 @@ export class LdapAuthenticator {
     if (!role) throw new HttpError(403, "forbidden", "Your account is not a member of any ctOS group");
 
     const displayName = asStrings(entry[this.config.displayNameAttribute])[0] ?? asStrings(entry.cn)[0] ?? username;
+    this.observe({ email: asStrings(entry.mail)[0], username, provider: "ldap", role, memberOf });
     return { username, displayName, role, provider: "ldap" };
   }
 
@@ -63,7 +66,7 @@ export class LdapAuthenticator {
       const { searchEntries } = await client.search(this.config.userBaseDn, {
         scope: "sub",
         filter,
-        attributes: ["dn", "cn", this.config.displayNameAttribute],
+        attributes: ["dn", "cn", "mail", this.config.displayNameAttribute],
         sizeLimit: 2,
       });
       // Zero matches or an ambiguous filter both fail the same way, the caller learns nothing.

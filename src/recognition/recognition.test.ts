@@ -1,3 +1,4 @@
+import type { ServerMessage } from "@ctos/contract";
 import { describe, expect, it } from "vitest";
 import { MemoryDatabase } from "../db/database.js";
 import type { DeviceFrame } from "../fleet/fleet.js";
@@ -26,26 +27,28 @@ describe("RecognitionService", () => {
   async function setUp(finder: FaceFinder) {
     const templates = await FaceTemplates.load(new MemoryDatabase(), true);
     const sent: DeviceFrame[] = [];
+    const published: ServerMessage[] = [];
     let isAsking = true;
     const service = new RecognitionService(
-      { sendToDevice: (_id, frame) => sent.push(frame) > 0 },
+      { sendToDevice: (_id, frame) => sent.push(frame) > 0, announce: (message) => void published.push(message) },
       { enrolledOn: () => [ada.personId], isAsking: () => isAsking },
       templates, finder,
     );
     const picture = (personId?: string) => service.onPicturePart("dev-1", { ref: 7, personId, data: "AAAA", end: true });
-    return { templates, sent, picture, service, stopAsking: () => { isAsking = false; } };
+    return { templates, sent, published, picture, service, stopAsking: () => { isAsking = false; } };
   }
   const oneFace: FaceFinder = async () => [{ box: [0, 0, 1, 1], embedding: [1, 0, 0] }];
   const settled = () => new Promise((resolve) => setImmediate(resolve));
 
   it("keeps_signatures_only_once_the_enrolment_succeeded_and_then_recognises", async () => {
-    const { templates, sent, picture } = await setUp(oneFace);
+    const { templates, sent, published, picture } = await setUp(oneFace);
     picture(ada.personId);
     expect(templates.of(ada.personId)).toBeUndefined();
     await templates.keep("dev-1", ada.personId);
     picture();
     await settled();
     expect(sent.at(-1)).toMatchObject({ type: "face.seen", payload: { ref: 7, faces: [{ personId: ada.personId, similarity: 1 }] } });
+    expect(published.at(-1)).toMatchObject({ type: "people.seen", deviceId: "dev-1", personIds: [ada.personId], unknown: 0 });
   });
   it("keeps_nothing_of_a_declined_or_unasked_enrolment", async () => {
     const { templates, picture, stopAsking } = await setUp(oneFace);

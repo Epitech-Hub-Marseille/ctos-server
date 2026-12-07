@@ -19,7 +19,7 @@ export class RecognitionService {
   private failureLoggedAt = -Infinity;
 
   constructor(
-    private readonly fleet: Pick<FleetService, "sendToDevice">,
+    private readonly fleet: Pick<FleetService, "sendToDevice" | "announce">,
     private readonly people: Pick<PeopleService, "enrolledOn" | "isAsking">,
     private readonly templates: FaceTemplates,
     private readonly finder: FaceFinder | null,
@@ -53,6 +53,8 @@ export class RecognitionService {
       const candidates = this.candidatesOn(deviceId);
       const faces = found.map((face) => seen(face, candidates));
       this.fleet.sendToDevice(deviceId, { type: "face.seen", payload: { ref, faces } });
+      const personIds = faces.flatMap((face) => ("personId" in face ? [face.personId] : []));
+      this.fleet.announce({ type: "people.seen", deviceId, at: new Date().toISOString(), personIds, unknown: faces.length - personIds.length });
     } catch (error) {
       this.reportFailure(error);
       this.answerFailed(deviceId, ref);

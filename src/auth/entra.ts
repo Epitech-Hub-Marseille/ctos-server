@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { SessionUser } from "@ctos/contract";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import type { EntraConfig, RoleGroups } from "../config.js";
+import type { SeenAccount } from "../people/accountDirectory.js";
 import { HttpError } from "./errors.js";
 import { ENTRA_APP_ROLES, highestRole, roleForGroups } from "./roles.js";
 
@@ -28,11 +29,14 @@ export class EntraAuthenticator {
     private readonly config: EntraConfig,
     /** Read at every sign-in, so changes to the authorized groups apply without a restart. */
     private readonly groups: () => RoleGroups,
-    options: { keys?: KeyResolver; fetchImpl?: typeof fetch } = {},
+    options: { keys?: KeyResolver; fetchImpl?: typeof fetch; observe?: (account: SeenAccount) => void } = {},
   ) {
     this.keys = options.keys ?? createRemoteJWKSet(new URL(`${LOGIN_HOST}/${config.tenantId}/discovery/v2.0/keys`));
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.observe = options.observe ?? (() => undefined);
   }
+
+  private readonly observe: (account: SeenAccount) => void;
 
   private readonly fetchImpl: typeof fetch;
 
@@ -114,6 +118,8 @@ export class EntraAuthenticator {
 
     const username = String(claims.preferred_username ?? claims.email ?? claims.oid ?? "");
     if (!username) throw new HttpError(401, "unauthorized", "The Microsoft token has no user name");
+    const email = typeof claims.email === "string" ? claims.email : username;
+    this.observe({ email, username, provider: "entra", role, memberOf: [...asStrings(claims.groups), ...asStrings(claims.roles)] });
     return { username, displayName: String(claims.name ?? username), role, provider: "entra" };
   }
 

@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
-import type { Person, PersonRequest } from "@ctos/contract";
+import type { Person, PersonProfile, PersonRole, Role } from "@ctos/contract";
 import { MAX_SYNCED_PEOPLE, type DeviceMessage } from "@ctos/contract/link";
 import { HttpError } from "../auth/errors.js";
 import type { Collection, Database } from "../db/database.js";
 import type { FleetService } from "../fleet/fleet.js";
 import type { FaceTemplates } from "../recognition/faceTemplates.js";
 import { log } from "../log.js";
+import type { AccountDirectory } from "./accountDirectory.js";
 
-/** Consent runs out after this long, and everything about the person is deleted. */
+/** Consent runs out after this long, and the face is deleted. */
 export const CONSENT_MONTHS = 12;
 /**
  * The device waits two minutes for the person to answer, then takes several pictures, which can take
@@ -15,14 +16,18 @@ export const CONSENT_MONTHS = 12;
  */
 const ENROLMENT_WINDOW_MS = 5 * 60_000;
 
+const MAX_PROFILES = 2000;
+const ROLE_OF_ACCOUNT: Record<Role, PersonRole> = { admin: "admin", operator: "operator", viewer: "normal" };
+const NO_FACE = { consentedAt: undefined, expiresAt: undefined, askedAt: undefined, photo: undefined };
+
 type Enrolment = Extract<DeviceMessage, { type: "people.enrolment" }>["payload"];
 
 /**
- * People who consented to be recognised. A person exists as pending until they accept on a device.
+ * ctZNOS profiles, and the faces of those who consented to be recognised (decision 0013).
  * The list each device may keep is sent whole (people.sync), see ctos-api-contract decision 0010.
  */
 export class PeopleService {
-  /** The one request each device is showing right now. Lost on restart, the purge then drops the pending person. */
+  /** The one request each device is showing right now. Lost on restart, the purge then drops the pending state. */
   private readonly asking = new Map<string, { personId: string; until: number }>();
 
   private constructor(
@@ -30,26 +35,33 @@ export class PeopleService {
     private people: Person[],
     private readonly fleet: FleetService,
     private readonly faces: FaceTemplates,
+    private readonly accounts: Pick<AccountDirectory, "find">,
     private readonly now: () => number,
   ) {}
 
-  static async load(database: Database, fleet: FleetService, faces: FaceTemplates, now: () => number = Date.now): Promise<PeopleService> {
+  static async load(
+    database: Database,
+    fleet: FleetService,
+    faces: FaceTemplates,
+    accounts: Pick<AccountDirectory, "find">,
+    now: () => number = Date.now,
+  ): Promise<PeopleService> {
     const collection = database.collection<Person>("people");
-    const service = new PeopleService(collection, await collection.all(), fleet, faces, now);
+    // Entries written before profiles existed have no lists.
+    const stored = (await collection.all()).map((person) => ({ ...person, departments: person.departments ?? [], projects: person.projects ?? [], systems: person.systems ?? [], details: person.details ?? [] }));
+    const service = new PeopleService(collection, stored, fleet, faces, accounts, now);
     fleet.onDeviceReady((deviceId) => service.sync(deviceId));
     await service.purge();
     return service;
   }
 
   list(): Person[] {
-    const current = this.people.filter((person) => !this.isOver(person)).sort((a, b) => a.name.localeCompare(b.name));
-    if (!this.faces.isRecognising) return current;
-    return current.map((person) => ({ ...person, hasServerFace: this.faces.of(person.id) !== undefined }));
+    return this.people.map((person) => this.view(person)).sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /** The people a device may recognise. */
   enrolledOn(deviceId: string): string[] {
-    return this.list().filter((person) => person.status === "enrolled" && person.deviceIds.includes(deviceId)).map((person) => person.id);
+    return this.people.filter((person) => this.isKnownBy(person, deviceId)).map((person) => person.id);
   }
 
   /** Whether this device is showing the question about this person right now. */
@@ -58,33 +70,44 @@ export class PeopleService {
     return asked?.personId === personId && this.now() <= asked.until;
   }
 
-  /** Adds a person and asks for their consent on a device. Throws HttpError. */
-  async request({ name, role, deviceId }: PersonRequest, actor: { username: string; displayName: string }): Promise<Person> {
-    if (this.people.length >= MAX_SYNCED_PEOPLE) {
-      throw new HttpError(400, "invalid_command", `No more than ${MAX_SYNCED_PEOPLE} people can be enrolled`);
-    }
-    this.requireFreeDevice(deviceId);
+  async create(profile: PersonProfile, actor: string): Promise<Person> {
+    if (this.people.length >= MAX_PROFILES) throw new HttpError(400, "invalid_command", `No more than ${MAX_PROFILES} profiles can be kept`);
+    this.requireFreeAddress(profile.email);
     const person: Person = {
+      ...profile,
       id: `ppl-${randomBytes(6).toString("hex")}`,
-      name,
-      role,
-      status: "pending",
-      createdBy: actor.username,
+      status: "profile",
+      createdBy: actor,
       createdAt: new Date(this.now()).toISOString(),
       deviceIds: [],
     };
-    this.ask(deviceId, person, actor.displayName);
     this.people.push(person);
     await this.collection.put(person.id, person);
-    log("people.asked", { actor: actor.username, deviceId, personId: person.id });
-    return person;
+    log("people.created", { actor, personId: person.id });
+    return this.view(person);
   }
 
-  /** Asks someone already known again, for another device or to renew. */
-  requestAgain(personId: string, deviceId: string, actor: { username: string; displayName: string }): void {
+  async update(personId: string, profile: PersonProfile, actor: string): Promise<Person> {
+    const person = this.require(personId);
+    this.requireFreeAddress(profile.email, personId);
+    Object.assign(person, profile, { title: profile.title });
+    await this.collection.put(person.id, person);
+    log("people.updated", { actor, personId });
+    this.syncAll(person.deviceIds); // the name or role on the devices may have changed
+    return this.view(person);
+  }
+
+  /** Asks the person for consent on a device. Throws HttpError. */
+  async enrol(personId: string, deviceId: string, actor: { username: string; displayName: string }): Promise<void> {
     const person = this.require(personId);
     this.requireFreeDevice(deviceId);
+    if (person.status !== "enrolled" && this.people.filter((candidate) => candidate.status !== "profile").length >= MAX_SYNCED_PEOPLE) {
+      throw new HttpError(400, "invalid_command", `No more than ${MAX_SYNCED_PEOPLE} faces can be enrolled`);
+    }
     this.ask(deviceId, person, actor.displayName);
+    person.askedAt = new Date(this.now()).toISOString();
+    if (person.status === "profile") person.status = "pending";
+    await this.collection.put(person.id, person);
     log("people.asked", { actor: actor.username, deviceId, personId });
   }
 
@@ -100,35 +123,43 @@ export class PeopleService {
     if (answer.outcome !== "accepted" || !person) this.faces.discard(deviceId);
     if (!person) return this.sync(deviceId); // deleted while the question was on the screen
     if (answer.outcome === "accepted") await this.accept(person, deviceId, answer.photo);
-    else if (person.status === "pending") await this.drop(person); // nothing is kept about someone who did not accept
+    else if (person.status === "pending") await this.clearFace(person); // nothing of the face is kept without consent
     log(`people.${answer.outcome}`, { deviceId, personId: person.id });
     this.fleet.announce({ type: "people.update", deviceId, personId: person.id, outcome: answer.outcome, message: answer.message });
     this.sync(deviceId);
   }
 
-  /** Deletes a person here and tells every device. Offline devices catch up when they reconnect. */
+  /** Deletes the profile and the face here and tells every device. Offline devices catch up when they reconnect. */
   async remove(personId: string, actor: string): Promise<void> {
     const person = this.require(personId);
-    await this.drop(person);
+    const knownBy = person.deviceIds;
+    this.people = this.people.filter((candidate) => candidate !== person);
+    await this.collection.delete(person.id);
+    await this.faces.forget(person.id);
     log("people.removed", { actor, personId });
-    this.syncAll(person.deviceIds);
+    this.syncAll(knownBy);
   }
 
-  /** Deletes people whose consent ran out, and requests that were never answered. */
+  /** Removes the face everywhere and keeps the profile. */
+  async forgetFace(personId: string, actor: string): Promise<void> {
+    await this.clearFace(this.require(personId));
+    log("people.face_removed", { actor, personId });
+  }
+
+  /** Deletes faces whose consent ran out, and ends requests that were never answered. */
   async purge(): Promise<void> {
-    const over = this.people.filter((person) => this.isOver(person));
-    for (const person of over) {
-      await this.drop(person);
+    for (const person of this.people.filter((candidate) => this.isOver(candidate))) {
       log("people.expired", { personId: person.id, status: person.status });
-      this.syncAll(person.deviceIds);
+      await this.clearFace(person);
     }
   }
 
   /** Sends a device the list of faces it may keep. */
   sync(deviceId: string): void {
     if (!this.fleet.capabilities(deviceId)?.people) return;
-    const people = this.list()
-      .filter((person) => person.status === "enrolled" && person.deviceIds.includes(deviceId))
+    const people = this.people
+      .filter((person) => this.isKnownBy(person, deviceId))
+      .map((person) => this.view(person))
       .map(({ id, name, role, expiresAt }) => ({ personId: id, name, role, expiresAt: expiresAt! }));
     this.fleet.sendToDevice(deviceId, { type: "people.sync", payload: { people, recognises: this.faces.isRecognising } });
   }
@@ -170,8 +201,19 @@ export class PeopleService {
   }
 
   private isOver(person: Person): boolean {
-    if (person.status === "pending") return this.now() - Date.parse(person.createdAt) > ENROLMENT_WINDOW_MS;
-    return this.now() >= Date.parse(person.expiresAt!);
+    if (person.status === "pending") return this.now() - Date.parse(person.askedAt ?? person.createdAt) > ENROLMENT_WINDOW_MS;
+    return person.status === "enrolled" && this.now() >= Date.parse(person.expiresAt!);
+  }
+
+  private isKnownBy(person: Person, deviceId: string): boolean {
+    return person.status === "enrolled" && !this.isOver(person) && person.deviceIds.includes(deviceId);
+  }
+
+  /** A profile as read: with the linked account, whose role then counts. */
+  private view(person: Person): Person {
+    const account = this.accounts.find(person.email);
+    const hasServerFace = this.faces.isRecognising && person.status === "enrolled" ? this.faces.of(person.id) !== undefined : undefined;
+    return { ...person, ...(account ? { account, role: ROLE_OF_ACCOUNT[account.role] } : {}), ...(hasServerFace === undefined ? {} : { hasServerFace }) };
   }
 
   private require(personId: string): Person {
@@ -180,9 +222,16 @@ export class PeopleService {
     return person;
   }
 
-  private async drop(person: Person): Promise<void> {
-    this.people = this.people.filter((candidate) => candidate !== person);
-    await this.collection.delete(person.id);
+  private requireFreeAddress(email: string, ownerId?: string): void {
+    const taken = this.people.some((person) => person.id !== ownerId && person.email?.toLowerCase() === email.toLowerCase());
+    if (taken) throw new HttpError(400, "invalid_command", "Another profile already has this email address");
+  }
+
+  private async clearFace(person: Person): Promise<void> {
+    const knownBy = person.deviceIds;
+    Object.assign(person, NO_FACE, { status: "profile", deviceIds: [] });
+    await this.collection.put(person.id, person);
     await this.faces.forget(person.id);
+    this.syncAll(knownBy);
   }
 }

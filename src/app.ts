@@ -3,6 +3,7 @@ import { rateLimit } from "express-rate-limit";
 import type { Role, SessionUser } from "@ctos/contract";
 import { fingerprint } from "@ctos/contract/link";
 import { z } from "zod";
+import type { AlertService } from "./alerts/alertService.js";
 import { parseCommandRequest } from "./console/commandRequest.js";
 import { HttpError } from "./auth/errors.js";
 import type { EntraAuthenticator } from "./auth/entra.js";
@@ -27,6 +28,7 @@ export interface AppDependencies {
   groups: GroupStore;
   sounds: SoundStore;
   people: PeopleService;
+  alerts: AlertService;
   announcements: AnnouncementService;
   phones: PhoneService;
   local: LocalAccounts | null;
@@ -54,10 +56,18 @@ const SCREEN_IMAGE_BODY_LIMIT = "2900kb"; // SERVER_MAX_ANIMATION_BYTES in base6
 const screenImageRequest = z.object({ data: z.string().min(1) });
 const SOUND_UPLOAD_PATH = /^\/api\/v1\/sounds\/?$/;
 const SOUND_BODY_LIMIT = "1400kb"; // 30 seconds of PCM in base64, with room for the JSON
-const personRequest = z.object({
+const MAX_TAGS = 20;
+/** Names of departments, projects or systems, trimmed and without repeats. */
+const tags = z.array(z.string().trim().min(1).max(48)).max(MAX_TAGS).default([]).transform((names) => [...new Set(names)]);
+const personProfile = z.object({
   name: z.string().trim().min(1).max(64),
+  email: z.string().trim().toLowerCase().pipe(z.email().max(254)),
   role: z.enum(["admin", "operator", "normal"]),
-  deviceId: z.string().min(1),
+  title: z.string().trim().max(80).optional(),
+  departments: tags,
+  projects: tags,
+  systems: tags,
+  details: z.array(z.object({ label: z.string().trim().min(1).max(40), value: z.string().trim().min(1).max(200) })).max(MAX_TAGS).default([]),
 });
 const announcementRequest = z.object({
   kind: z.enum(["door_override", "lockdown", "system_override", "security_alert"]),
@@ -302,23 +312,34 @@ export function createApp(deps: AppDependencies) {
 
   // Overrides of other systems, announced aloud by devices
   api.post("/announcements", guard("operator"), (req, res) => {
-    res.json({ devices: deps.announcements.announce(announcementRequest.parse(req.body), user(res)) });
+    const request = announcementRequest.parse(req.body);
+    deps.alerts.recordOverride(request, user(res).displayName); // first: it happened even if nothing can say it
+    res.json({ devices: deps.announcements.announce(request, user(res)) });
   });
 
-  // People who consented to be recognised
+  // ctZNOS profiles
   api.get("/people", guard("operator"), (_req, res) => void res.json(deps.people.list()));
   api.post("/people", guard("admin"), asyncHandler(async (req, res) => {
-    res.status(201).json(await deps.people.request(personRequest.parse(req.body), user(res)));
+    res.status(201).json(await deps.people.create(personProfile.parse(req.body), user(res).username));
   }));
-  api.post("/people/:personId/enrol", guard("admin"), (req, res) => {
+  api.put("/people/:personId", guard("admin"), asyncHandler(async (req, res) => {
+    res.json(await deps.people.update(String(req.params.personId), personProfile.parse(req.body), user(res).username));
+  }));
+  api.post("/people/:personId/enrol", guard("admin"), asyncHandler(async (req, res) => {
     const { deviceId } = z.object({ deviceId: z.string().min(1) }).parse(req.body);
-    deps.people.requestAgain(String(req.params.personId), deviceId, user(res));
+    await deps.people.enrol(String(req.params.personId), deviceId, user(res));
     res.status(202).end();
-  });
+  }));
+  api.delete("/people/:personId/face", guard("admin"), asyncHandler(async (req, res) => {
+    await deps.people.forgetFace(String(req.params.personId), user(res).username);
+    res.sendStatus(204);
+  }));
   api.delete("/people/:personId", guard("admin"), asyncHandler(async (req, res) => {
     await deps.people.remove(String(req.params.personId), user(res).username);
     res.sendStatus(204);
   }));
+
+  api.get("/alerts", guard("viewer"), (_req, res) => void res.json(deps.alerts.list(user(res).role)));
 
   // Phone accounts
   api.get("/devices/:deviceId/phone", guard("admin"), asyncHandler(async (req, res) => {

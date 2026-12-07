@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
+import { AlertService } from "./alerts/alertService.js";
 import { AnnouncementService } from "./announce/announcementService.js";
 import { httpVoice } from "./announce/voice.js";
 import { createApp } from "./app.js";
@@ -19,6 +20,7 @@ import { FleetService } from "./fleet/fleet.js";
 import { attachDeviceGateway } from "./fleet/gateway.js";
 import { DeviceRegistry } from "./fleet/registry.js";
 import { loadOrCreateServerIdentity } from "./fleet/serverIdentity.js";
+import { AccountDirectory, type SeenAccount } from "./people/accountDirectory.js";
 import { PeopleService } from "./people/peopleService.js";
 import { PhoneService } from "./phone/phoneService.js";
 import { FaceTemplates } from "./recognition/faceTemplates.js";
@@ -40,7 +42,12 @@ export async function createRuntime(config: Config, database: Database) {
   const sounds = await SoundStore.load(database);
   const finder = config.visionUrl ? httpFaceFinder(config.visionUrl) : null;
   const faces = await FaceTemplates.load(database, finder !== null);
-  const people = await PeopleService.load(database, fleet, faces);
+  const directory = await AccountDirectory.load(database, groups);
+  // A failing write must not stop a sign-in.
+  const recordAccount = (seen: SeenAccount) =>
+    void directory.record(seen).catch((error: unknown) => log("database.error", { cause: String(error) }));
+  const people = await PeopleService.load(database, fleet, faces, directory);
+  const alerts = await AlertService.load(database, fleet);
   const recognition = new RecognitionService(fleet, people, faces, finder);
   const phones = PhoneService.load(database, fleet);
   const voice = config.voiceUrl ? httpVoice(config.voiceUrl) : null;
@@ -57,11 +64,12 @@ export async function createRuntime(config: Config, database: Database) {
     groups,
     sounds,
     people,
+    alerts,
     phones,
     announcements,
     local: localUsers.length > 0 ? accounts : null,
-    ldap: config.ldap && { authenticator: new LdapAuthenticator(config.ldap, () => groups.roleGroups("ldap")), name: config.ldap.name },
-    entra: config.entra && { authenticator: new EntraAuthenticator(config.entra, () => groups.roleGroups("entra")), name: config.entra.name },
+    ldap: config.ldap && { authenticator: new LdapAuthenticator(config.ldap, () => groups.roleGroups("ldap"), undefined, recordAccount), name: config.ldap.name },
+    entra: config.entra && { authenticator: new EntraAuthenticator(config.entra, () => groups.roleGroups("entra"), { observe: recordAccount }), name: config.entra.name },
     server: { publicKey: identity.publicKey, fingerprint: identity.fingerprint },
     publicUrl: config.publicUrl,
     corsOrigin: config.corsOrigin,

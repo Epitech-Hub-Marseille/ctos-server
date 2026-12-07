@@ -117,6 +117,7 @@ export class FleetService {
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly listeners = new Set<Listener>();
   private readonly readyListeners: Array<(deviceId: string) => void> = [];
+  private readonly connectionListeners: Array<(deviceId: string, isConnected: boolean) => void> = [];
   private readonly activityListeners: Array<(activity: DeviceActivity) => void> = [];
   private readonly watchers = new Map<string, Set<string>>();
   private readonly lastFrameAt = new Map<string, number>();
@@ -140,6 +141,10 @@ export class FleetService {
   }
 
   /** Runs each time a device has connected and said what it can do. */
+  onConnectionChange(listener: (deviceId: string, isConnected: boolean) => void): void {
+    this.connectionListeners.push(listener);
+  }
+
   onDeviceReady(listener: (deviceId: string) => void): void {
     this.readyListeners.push(listener);
   }
@@ -527,6 +532,7 @@ export class FleetService {
   }
 
   private recordConnection(deviceId: string, isConnected: boolean): void {
+    this.connectionListeners.forEach((listener) => listener(deviceId, isConnected));
     const event = { at: new Date().toISOString(), isConnected };
     this.connectionLogs.set(deviceId, [event, ...(this.connectionLogs.get(deviceId) ?? [])].slice(0, MAX_CONNECTION_EVENTS));
   }
