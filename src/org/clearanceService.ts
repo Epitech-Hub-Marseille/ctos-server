@@ -67,13 +67,14 @@ export class ClearanceService {
     if (user.role === "admin" || !unit.requiredLevelIds?.length) return true;
     const holder = { role: user.role, person: this.context.personByEmail(user.email) };
     const siteId = unit.kind === "site" ? unit.id : unit.kind === "department" ? unit.parentId : undefined;
-    // Any one level opens it. One that no longer exists is met by nobody, so it never opens anything.
-    return unit.requiredLevelIds.some((levelId) => {
+    // A level that no longer exists is met by nobody, so it never opens anything.
+    const isMet = (levelId: string): boolean => {
       const required = this.levels.find((level) => level.id === levelId);
       if (!required) return false;
       const held = this.highest(holder, required.kindId, siteId);
       return held !== undefined && held.rank >= required.rank;
-    });
+    };
+    return unit.requiredLevelMatch === "all" ? unit.requiredLevelIds.every(isMet) : unit.requiredLevelIds.some(isMet);
   }
 
   /** Two levels of one kind would be pointless: the lower one already lets the higher one in. */
@@ -89,7 +90,7 @@ export class ClearanceService {
     return this.context.units().map((unit) =>
       this.canView(user, unit)
         ? unit
-        : { id: unit.id, kind: unit.kind, name: unit.name, parentId: unit.parentId, requiredLevelIds: unit.requiredLevelIds, restricted: true },
+        : { id: unit.id, kind: unit.kind, name: unit.name, parentId: unit.parentId, requiredLevelIds: unit.requiredLevelIds, requiredLevelMatch: unit.requiredLevelMatch, restricted: true },
     );
   }
 

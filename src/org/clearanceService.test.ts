@@ -77,6 +77,17 @@ describe("ClearanceService", () => {
     expect(clearance.canView(user("operator"), vault)).toBe(true);
   });
 
+  it("opens_only_to_someone_meeting_every_level_when_all_are_asked", async () => {
+    const { clearance, high, locked } = await setUp();
+    const hub = await clearance.applyPreset("epitech-hub", "root");
+    const manager = clearance.scheme().levels.find((level) => level.kindId === hub.id && level.code === "RESP")!;
+    const vault: OrgUnit = { ...locked(high.id), requiredLevelIds: [high.id, manager.id], requiredLevelMatch: "all" };
+    await clearance.grant({ levelId: manager.id, subject: "role", subjectId: "operator" }, "root");
+    expect(clearance.canView(user("operator"), vault)).toBe(false);
+    await clearance.grant({ levelId: high.id, subject: "role", subjectId: "operator" }, "root");
+    expect(clearance.canView(user("operator"), vault)).toBe(true);
+  });
+
   it("refuses_two_required_levels_of_one_kind", async () => {
     const { clearance, low, high } = await setUp();
     expect(() => clearance.checkRequirement([low.id, high.id])).toThrow(/at most one level/);
