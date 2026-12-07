@@ -5,12 +5,13 @@ import type { Collection, Database } from "../db/database.js";
 import { log } from "../log.js";
 
 const MAX_UNITS = 1000;
-const PARENT_KIND: Record<OrgUnitKind, OrgUnitKind | null> = { region: null, site: "region", department: "site" };
+const PARENT_KIND: Record<OrgUnitKind, OrgUnitKind | null> = { region: null, site: "region", department: "site", project: null };
 
 /** What else has to follow a change of the organisation. */
 export interface OrgFollowers {
-  /** newName is undefined when the department is deleted. */
-  onDepartment(oldName: string, newName: string | undefined): Promise<void>;
+  /** newName is undefined when the project is deleted. */
+  onProject(oldName: string, newName: string | undefined): Promise<void>;
+  onDepartmentDeleted(departmentId: string): Promise<void>;
   onSiteDeleted(siteId: string): Promise<void>;
   onChanged(): void;
 }
@@ -35,6 +36,25 @@ export class OrgService {
     return this.units.some((unit) => unit.id === unitId && unit.kind === "site");
   }
 
+  isDepartment(unitId: string): boolean {
+    return this.units.some((unit) => unit.id === unitId && unit.kind === "department");
+  }
+
+  /** The name of a department, with its site when another department is called the same. */
+  departmentLabel(unitId: string): string | undefined {
+    const unit = this.units.find((candidate) => candidate.id === unitId && candidate.kind === "department");
+    if (!unit) return undefined;
+    const isAmbiguous = this.units.some((other) => other !== unit && other.kind === "department" && sameName(other.name, unit.name));
+    const site = this.units.find((candidate) => candidate.id === unit.parentId);
+    return isAmbiguous ? `${unit.name} (${site?.name ?? "no site"})` : unit.name;
+  }
+
+  /** The department of this name, created without a site when there is none. For names stored before departments were units. */
+  async ensureDepartment(name: string): Promise<string> {
+    const found = this.units.find((unit) => unit.kind === "department" && sameName(unit.name, name));
+    return found?.id ?? (await this.create({ kind: "department", name }, "migration")).id;
+  }
+
   async create(request: OrgUnitRequest, actor: string): Promise<OrgUnit> {
     if (this.units.length >= MAX_UNITS) throw new HttpError(400, "invalid_command", `No more than ${MAX_UNITS} units can be kept`);
     this.check(request);
@@ -50,11 +70,13 @@ export class OrgService {
     if (request.kind !== unit.kind) throw new HttpError(400, "invalid_command", "The kind of a unit cannot change");
     this.check(request, unitId);
     const oldName = unit.name;
-    Object.assign(unit, { name: request.name, parentId: request.parentId, address: request.address });
-    await this.collection.put(unit.id, unit);
-    if (unit.kind === "department" && oldName !== unit.name) await this.followers.onDepartment(oldName, unit.name);
-    this.changed("org.updated", actor, unit);
-    return unit;
+    // Replaced whole: a field left out of the request was emptied.
+    const next: OrgUnit = { ...request, id: unit.id };
+    this.units = this.units.map((candidate) => (candidate === unit ? next : candidate));
+    await this.collection.put(next.id, next);
+    if (next.kind === "project" && oldName !== next.name) await this.followers.onProject(oldName, next.name);
+    this.changed("org.updated", actor, next);
+    return next;
   }
 
   /** Children stay, without a parent. */
@@ -63,20 +85,32 @@ export class OrgService {
     this.units = this.units.filter((candidate) => candidate !== unit);
     await this.collection.delete(unit.id);
     for (const child of this.units.filter((candidate) => candidate.parentId === unit.id)) {
+      // Two sites may each have had a department of this name: without a site they have to differ.
+      if (this.isTaken(child.kind, child.name, undefined, child.id)) child.name = `${child.name} (${unit.name})`.slice(0, 48);
       child.parentId = undefined;
       await this.collection.put(child.id, child);
     }
-    if (unit.kind === "department") await this.followers.onDepartment(unit.name, undefined);
+    if (unit.kind === "project") await this.followers.onProject(unit.name, undefined);
+    if (unit.kind === "department") await this.followers.onDepartmentDeleted(unit.id);
     if (unit.kind === "site") await this.followers.onSiteDeleted(unit.id);
     this.changed("org.removed", actor, unit);
   }
 
   private check({ kind, name, parentId }: OrgUnitRequest, ownId?: string): void {
-    const isTaken = this.units.some((unit) => unit.id !== ownId && unit.kind === kind && unit.name.toLowerCase() === name.toLowerCase());
-    if (isTaken) throw new HttpError(400, "invalid_command", `There is already a ${kind} called "${name}"`);
+    if (this.isTaken(kind, name, parentId, ownId)) {
+      const where = kind === "department" ? " on this site" : "";
+      throw new HttpError(400, "invalid_command", `There is already a ${kind} called "${name}"${where}`);
+    }
     if (!parentId) return;
     const parent = this.units.find((unit) => unit.id === parentId);
     if (!parent || parent.kind !== PARENT_KIND[kind]) throw new HttpError(400, "invalid_command", `A ${kind} cannot be placed there`);
+  }
+
+  /** Departments only have to differ from the others of their site. */
+  private isTaken(kind: OrgUnitKind, name: string, parentId: string | undefined, ownId?: string): boolean {
+    return this.units.some(
+      (unit) => unit.id !== ownId && unit.kind === kind && sameName(unit.name, name) && (kind !== "department" || unit.parentId === parentId),
+    );
   }
 
   private require(unitId: string): OrgUnit {
@@ -90,3 +124,5 @@ export class OrgService {
     this.followers.onChanged();
   }
 }
+
+const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();

@@ -49,17 +49,20 @@ export async function createRuntime(config: Config, database: Database) {
   // A failing write must not stop a sign-in.
   const recordAccount = (seen: SeenAccount) =>
     void directory.record(seen).catch((error: unknown) => log("database.error", { cause: String(error) }));
-  const people = await PeopleService.load(database, fleet, faces, directory);
-  const alerts = await AlertService.load(database, fleet);
   const changed = (siteId?: string) => fleet.announce({ type: "znos.changed", siteId });
-  // The two know each other: a site must exist to hold equipment, and deleting it removes the equipment.
-  let org: OrgService;
-  const infrastructure = await InfrastructureService.load(database, (siteId) => org.isSite(siteId), changed);
-  org = await OrgService.load(database, {
-    onDepartment: (oldName, newName) => people.renameDepartment(oldName, newName),
+  // The organisation, the profiles and the infrastructure refer to each other. The closures only run
+  // once everything is loaded.
+  let people: PeopleService;
+  let infrastructure: InfrastructureService;
+  const org = await OrgService.load(database, {
+    onProject: (oldName, newName) => people.renameProject(oldName, newName),
+    onDepartmentDeleted: (departmentId) => people.leaveDepartment(departmentId),
     onSiteDeleted: (siteId) => infrastructure.removeSite(siteId),
     onChanged: () => changed(),
   });
+  infrastructure = await InfrastructureService.load(database, (siteId) => org.isSite(siteId), changed);
+  people = await PeopleService.load(database, fleet, faces, directory, org);
+  const alerts = await AlertService.load(database, fleet);
   const profileRequests = await ProfileRequests.load(database, people, (text, severity) => alerts.recordPeople(text, severity));
   const recognition = new RecognitionService(fleet, people, faces, finder);
   const phones = PhoneService.load(database, fleet);

@@ -18,8 +18,26 @@ export function checkInfrastructure({ assets, links, zones }: InfrastructureCont
     if (!byId.has(link.from) || !byId.has(link.to)) problems.push("A connection leads to equipment that does not exist");
     else if (link.from === link.to) problems.push(`${byId.get(link.from)!.name} is connected to itself`);
   }
+  problems.push(...checkPorts(links, byId));
   if (zones.some((zone) => !planIds.has(zone.planId))) problems.push("A zone is on a plan that does not exist");
   return [...new Set(problems)];
+}
+
+/** A named port has to exist on its equipment, and takes one connection. */
+function checkPorts(links: SiteInfrastructure["links"], byId: Map<string, Asset>): string[] {
+  const problems: string[] = [];
+  const used = new Set<string>();
+  for (const link of links) {
+    for (const [assetId, portId] of [[link.from, link.fromPort], [link.to, link.toPort]]) {
+      const asset = byId.get(assetId!);
+      if (!portId || !asset) continue;
+      const port = asset.ports?.find((candidate) => candidate.id === portId);
+      if (!port) problems.push(`A connection uses a port ${asset.name} does not have`);
+      else if (used.has(`${assetId} ${portId}`)) problems.push(`${port.name} of ${asset.name} has two connections`);
+      used.add(`${assetId} ${portId}`);
+    }
+  }
+  return problems;
 }
 
 function checkMounting(asset: Asset, rack: Asset | undefined, assets: Asset[]): string[] {

@@ -20,6 +20,16 @@ const MAX_PROFILES = 2000;
 const ROLE_OF_ACCOUNT: Record<Role, PersonRole> = { admin: "admin", operator: "operator", viewer: "normal" };
 const NO_FACE = { consentedAt: undefined, expiresAt: undefined, askedAt: undefined, photo: undefined };
 
+/** What profiles need to know about departments. */
+export interface Departments {
+  isDepartment(id: string): boolean;
+  departmentLabel(id: string): string | undefined;
+  ensureDepartment(name: string): Promise<string>;
+}
+
+/** A profile as stored: department names are worked out when read. */
+type Stored = Omit<Person, "departments" | "managerName"> & { departments?: string[] };
+
 type Enrolment = Extract<DeviceMessage, { type: "people.enrolment" }>["payload"];
 
 /**
@@ -32,11 +42,12 @@ export class PeopleService {
   private readonly enrolledListeners: Array<(personId: string) => void> = [];
 
   private constructor(
-    private readonly collection: Collection<Person>,
-    private people: Person[],
+    private readonly collection: Collection<Stored>,
+    private people: Stored[],
     private readonly fleet: FleetService,
     private readonly faces: FaceTemplates,
     private readonly accounts: Pick<AccountDirectory, "find">,
+    private readonly departments: Departments,
     private readonly now: () => number,
   ) {}
 
@@ -45,12 +56,13 @@ export class PeopleService {
     fleet: FleetService,
     faces: FaceTemplates,
     accounts: Pick<AccountDirectory, "find">,
+    departments: Departments,
     now: () => number = Date.now,
   ): Promise<PeopleService> {
-    const collection = database.collection<Person>("people");
-    // Entries written before profiles existed have no lists.
-    const stored = (await collection.all()).map((person) => ({ ...person, departments: person.departments ?? [], projects: person.projects ?? [], systems: person.systems ?? [], details: person.details ?? [] }));
-    const service = new PeopleService(collection, stored, fleet, faces, accounts, now);
+    const collection = database.collection<Stored>("people");
+    const stored: Stored[] = [];
+    for (const person of await collection.all()) stored.push(await migrate(person, collection, departments));
+    const service = new PeopleService(collection, stored, fleet, faces, accounts, departments, now);
     fleet.onDeviceReady((deviceId) => service.sync(deviceId));
     await service.purge();
     return service;
@@ -90,7 +102,8 @@ export class PeopleService {
   async create(profile: PersonProfile, actor: string): Promise<Person> {
     if (this.people.length >= MAX_PROFILES) throw new HttpError(400, "invalid_command", `No more than ${MAX_PROFILES} profiles can be kept`);
     this.requireFreeAddress(profile.email);
-    const person: Person = {
+    this.requireReferences(profile);
+    const person: Stored = {
       ...profile,
       id: `ppl-${randomBytes(6).toString("hex")}`,
       status: "profile",
@@ -107,18 +120,27 @@ export class PeopleService {
   async update(personId: string, profile: PersonProfile, actor: string): Promise<Person> {
     const person = this.require(personId);
     this.requireFreeAddress(profile.email, personId);
-    Object.assign(person, profile, { title: profile.title });
+    this.requireReferences(profile, personId);
+    // Fields left out of the profile were emptied.
+    Object.assign(person, { title: undefined, phone: undefined, managerId: undefined, startDate: undefined, endDate: undefined, notes: undefined }, profile);
     await this.collection.put(person.id, person);
     log("people.updated", { actor, personId });
     this.syncAll(person.deviceIds); // the name or role on the devices may have changed
     return this.view(person);
   }
 
-  /** Follows a department being renamed or, without a new name, deleted. */
-  async renameDepartment(oldName: string, newName: string | undefined): Promise<void> {
+  /** Follows a project being renamed or, without a new name, deleted. */
+  async renameProject(oldName: string, newName: string | undefined): Promise<void> {
     const wanted = oldName.toLowerCase();
-    for (const person of this.people.filter((candidate) => candidate.departments.some((name) => name.toLowerCase() === wanted))) {
-      person.departments = [...new Set(person.departments.flatMap((name) => (name.toLowerCase() !== wanted ? [name] : newName ? [newName] : [])))];
+    for (const person of this.people.filter((candidate) => candidate.projects.some((name) => name.toLowerCase() === wanted))) {
+      person.projects = [...new Set(person.projects.flatMap((name) => (name.toLowerCase() !== wanted ? [name] : newName ? [newName] : [])))];
+      await this.collection.put(person.id, person);
+    }
+  }
+
+  async leaveDepartment(departmentId: string): Promise<void> {
+    for (const person of this.people.filter((candidate) => candidate.departmentIds.includes(departmentId))) {
+      person.departmentIds = person.departmentIds.filter((id) => id !== departmentId);
       await this.collection.put(person.id, person);
     }
   }
@@ -162,6 +184,10 @@ export class PeopleService {
     this.people = this.people.filter((candidate) => candidate !== person);
     await this.collection.delete(person.id);
     await this.faces.forget(person.id);
+    for (const report of this.people.filter((candidate) => candidate.managerId === personId)) {
+      report.managerId = undefined;
+      await this.collection.put(report.id, report);
+    }
     log("people.removed", { actor, personId });
     this.syncAll(knownBy);
   }
@@ -194,7 +220,7 @@ export class PeopleService {
     deviceIds.forEach((deviceId) => this.sync(deviceId));
   }
 
-  private async accept(person: Person, deviceId: string, photo: string | undefined): Promise<void> {
+  private async accept(person: Stored, deviceId: string, photo: string | undefined): Promise<void> {
     const consentedAt = new Date(this.now());
     const expiresAt = new Date(consentedAt);
     expiresAt.setUTCMonth(expiresAt.getUTCMonth() + CONSENT_MONTHS);
@@ -208,7 +234,7 @@ export class PeopleService {
     this.enrolledListeners.forEach((listener) => listener(person.id));
   }
 
-  private ask(deviceId: string, person: Person, requestedBy: string): void {
+  private ask(deviceId: string, person: Stored, requestedBy: string): void {
     const sent = this.fleet.sendToDevice(deviceId, {
       type: "people.enrol",
       payload: { personId: person.id, name: person.name, role: person.role, requestedBy: requestedBy.slice(0, 64) },
@@ -227,23 +253,39 @@ export class PeopleService {
     }
   }
 
-  private isOver(person: Person): boolean {
+  private isOver(person: Stored): boolean {
     if (person.status === "pending") return this.now() - Date.parse(person.askedAt ?? person.createdAt) > ENROLMENT_WINDOW_MS;
     return person.status === "enrolled" && this.now() >= Date.parse(person.expiresAt!);
   }
 
-  private isKnownBy(person: Person, deviceId: string): boolean {
+  private isKnownBy(person: Stored, deviceId: string): boolean {
     return person.status === "enrolled" && !this.isOver(person) && person.deviceIds.includes(deviceId);
   }
 
-  /** A profile as read: with the linked account, whose role then counts. */
-  private view(person: Person): Person {
+  /** A profile as read: with department names, the manager and the linked account, whose role then counts. */
+  private view(person: Stored): Person {
     const account = this.accounts.find(person.email);
     const hasServerFace = this.faces.isRecognising && person.status === "enrolled" ? this.faces.of(person.id) !== undefined : undefined;
-    return { ...person, ...(account ? { account, role: ROLE_OF_ACCOUNT[account.role] } : {}), ...(hasServerFace === undefined ? {} : { hasServerFace }) };
+    const managerName = this.people.find((candidate) => candidate.id === person.managerId)?.name;
+    return {
+      ...person,
+      departments: person.departmentIds.flatMap((id) => this.departments.departmentLabel(id) ?? []),
+      ...(managerName ? { managerName } : {}),
+      ...(account ? { account, role: ROLE_OF_ACCOUNT[account.role] } : {}),
+      ...(hasServerFace === undefined ? {} : { hasServerFace }),
+    };
   }
 
-  private require(personId: string): Person {
+  private requireReferences({ departmentIds, managerId }: PersonProfile, ownId?: string): void {
+    if (!departmentIds.every((id) => this.departments.isDepartment(id))) {
+      throw new HttpError(400, "invalid_command", "One of the departments does not exist");
+    }
+    if (managerId && (managerId === ownId || !this.people.some((person) => person.id === managerId))) {
+      throw new HttpError(400, "invalid_command", "The manager must be another existing profile");
+    }
+  }
+
+  private require(personId: string): Stored {
     const person = this.people.find((candidate) => candidate.id === personId);
     if (!person) throw new HttpError(404, "not_found", `Unknown person "${personId}"`);
     return person;
@@ -254,11 +296,23 @@ export class PeopleService {
     if (taken) throw new HttpError(400, "invalid_command", "Another profile already has this email address");
   }
 
-  private async clearFace(person: Person): Promise<void> {
+  private async clearFace(person: Stored): Promise<void> {
     const knownBy = person.deviceIds;
     Object.assign(person, NO_FACE, { status: "profile", deviceIds: [] });
     await this.collection.put(person.id, person);
     await this.faces.forget(person.id);
     this.syncAll(knownBy);
   }
+}
+
+/** Brings an entry written by an earlier version to the present shape. Department names become departments. */
+async function migrate(person: Stored, collection: Collection<Stored>, departments: Departments): Promise<Stored> {
+  const lists = { projects: person.projects ?? [], systems: person.systems ?? [], details: person.details ?? [], links: person.links ?? [] };
+  if (person.departmentIds && !person.departments) return { ...person, ...lists };
+  const departmentIds = [...(person.departmentIds ?? [])];
+  for (const name of person.departments ?? []) departmentIds.push(await departments.ensureDepartment(name));
+  const { departments: _names, ...rest } = person;
+  const migrated = { ...rest, ...lists, departmentIds };
+  await collection.put(migrated.id, migrated);
+  return migrated;
 }

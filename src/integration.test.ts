@@ -500,7 +500,7 @@ async function connectSmartDevice() {
 
 describe("people", () => {
   let addresses = 0;
-  const profile = () => ({ name: "Camille", email: `camille${addresses++}@example.org`, role: "normal", departments: ["Hub", "Hub"], projects: ["ctOS"] });
+  const profile = () => ({ name: "Camille", email: `camille${addresses++}@example.org`, role: "normal", projects: ["ctOS", "ctOS"] });
   const createProfile = async (body: object = profile()) =>
     (await (await api("/people", tokens.admin, { method: "POST", body: JSON.stringify(body) })).json()) as Person;
   const enrol = (personId: string, deviceId: string) =>
@@ -511,7 +511,7 @@ describe("people", () => {
   it("creates_a_profile_without_any_device_and_refuses_a_second_one_for_the_address", async () => {
     const body = profile();
     const created = await createProfile(body);
-    expect(created).toMatchObject({ status: "profile", departments: ["Hub"], projects: ["ctOS"], deviceIds: [] });
+    expect(created).toMatchObject({ status: "profile", departments: [], departmentIds: [], projects: ["ctOS"], deviceIds: [] });
     const again = await api("/people", tokens.admin, { method: "POST", body: JSON.stringify({ ...body, email: body.email.toUpperCase() }) });
     expect(again.status).toBe(400);
   });
@@ -572,15 +572,30 @@ describe("organisation and infrastructure", () => {
   const unit = async (body: object) => (await (await post("/org/units", body)).json()) as OrgUnit;
   const put = (path: string, body: object, token = tokens.admin) => api(path, token, { method: "PUT", body: JSON.stringify(body) });
 
-  it("places_departments_in_sites_and_renames_them_on_profiles", async () => {
-    const region = await unit({ kind: "region", name: "South" });
-    const site = await unit({ kind: "site", name: "Marseille", parentId: region.id });
-    const department = await unit({ kind: "department", name: "Studio", parentId: site.id });
-    expect((await post("/org/units", { kind: "department", name: "Nowhere", parentId: region.id })).status).toBe(400);
-    const person = (await (await post("/people", { name: "Jo", email: "jo@example.org", role: "normal", departments: ["Studio"] })).json()) as Person;
-    await put(`/org/units/${department.id}`, { kind: "department", name: "Media lab", parentId: site.id });
+  it("allows_one_department_name_per_site_and_labels_the_ambiguous_ones", async () => {
+    const marseille = await unit({ kind: "site", name: "Marseille" });
+    const lille = await unit({ kind: "site", name: "Lille" });
+    const south = await unit({ kind: "department", name: "Hub", parentId: marseille.id });
+    expect((await post("/org/units", { kind: "department", name: "hub", parentId: marseille.id })).status).toBe(400);
+    const north = await unit({ kind: "department", name: "Hub", parentId: lille.id });
+    const person = (await (await post("/people", { name: "Jo", email: "jo@example.org", role: "normal", departmentIds: [south.id, north.id] })).json()) as Person;
+    expect(person.departments).toEqual(["Hub (Marseille)", "Hub (Lille)"]);
+    await api(`/org/units/${north.id}`, tokens.admin, { method: "DELETE" });
     const people = (await (await api("/people", tokens.operator)).json()) as Person[];
-    expect(people.find((candidate) => candidate.id === person.id)!.departments).toEqual(["Media lab"]);
+    expect(people.find((candidate) => candidate.id === person.id)).toMatchObject({ departmentIds: [south.id], departments: ["Hub"] });
+  });
+
+  it("renames_a_project_on_profiles_and_keeps_its_documentation", async () => {
+    const project = await unit({ kind: "project", name: "Atlas", links: [{ label: "Folder", url: "https://share.example.org/atlas" }], documents: [{ title: "Scope", body: "x".repeat(18_000) }] });
+    const person = (await (await post("/people", { name: "Kim", email: "kim@example.org", role: "normal", projects: ["Atlas"], managerId: undefined })).json()) as Person;
+    await put(`/org/units/${project.id}`, { kind: "project", name: "Atlas 2", links: project.links, documents: project.documents });
+    const people = (await (await api("/people", tokens.operator)).json()) as Person[];
+    expect(people.find((candidate) => candidate.id === person.id)!.projects).toEqual(["Atlas 2"]);
+  });
+
+  it("refuses_a_profile_that_refers_to_nothing", async () => {
+    const response = await post("/people", { name: "Lee", email: "lee@example.org", role: "normal", departmentIds: ["org-none"] });
+    expect(response.status).toBe(400);
   });
 
   it("saves_equipment_with_a_version_and_refuses_a_stale_or_impossible_save", async () => {
@@ -611,14 +626,14 @@ describe("own profile", () => {
   const signedInAs = async (email: string | undefined) =>
     (await runtime.sessions.issue({ username: email ?? "nobody", displayName: "Me", role: "viewer", provider: "entra", email })).token;
   const createProfile = async (email: string) =>
-    (await (await api("/people", tokens.admin, { method: "POST", body: JSON.stringify({ name: "Erin", email, role: "normal", departments: ["Hub"] }) })).json()) as Person;
+    (await (await api("/people", tokens.admin, { method: "POST", body: JSON.stringify({ name: "Erin", email, role: "normal", projects: ["ctOS"] }) })).json()) as Person;
   const mine = async (token: string) => (await (await api("/me/profile", token)).json()) as MyProfile;
   const ask = (token: string, kind: string) => api("/me/profile/requests", token, { method: "POST", body: JSON.stringify({ kind }) });
   const record = async () => (await (await api("/profile-requests", tokens.admin)).json()) as ProfileRequest[];
 
   it("shows_only_the_profile_with_the_address_of_the_session", async () => {
     await createProfile("erin@example.org");
-    expect((await mine(await signedInAs("ERIN@example.org"))).profile).toMatchObject({ name: "Erin", departments: ["Hub"] });
+    expect((await mine(await signedInAs("ERIN@example.org"))).profile).toMatchObject({ name: "Erin", projects: ["ctOS"] });
     expect((await mine(await signedInAs("other@example.org"))).profile).toBeNull();
     expect((await mine(await signedInAs(undefined))).profile).toBeNull();
   });

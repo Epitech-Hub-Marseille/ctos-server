@@ -23,7 +23,7 @@ import type { PhoneService } from "./phone/phoneService.js";
 import { log } from "./log.js";
 import type { InfrastructureService } from "./org/infrastructureService.js";
 import type { OrgService } from "./org/orgService.js";
-import { LARGE_ORG_BODIES, organisationRoutes } from "./org/routes.js";
+import { LARGE_ORG_BODIES, organisationRoutes, resourceLinks } from "./org/routes.js";
 
 export interface AppDependencies {
   sessions: SessionService;
@@ -71,7 +71,13 @@ const personProfile = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email().max(254)),
   role: z.enum(["admin", "operator", "normal"]),
   title: z.string().trim().max(80).optional(),
-  departments: tags,
+  phone: z.string().trim().max(40).optional(),
+  managerId: z.string().max(64).optional(),
+  startDate: z.iso.date().optional(),
+  endDate: z.iso.date().optional(),
+  notes: z.string().trim().max(2000).optional(),
+  links: resourceLinks,
+  departmentIds: tags,
   projects: tags,
   systems: tags,
   details: z.array(z.object({ label: z.string().trim().min(1).max(40), value: z.string().trim().min(1).max(200) })).max(MAX_TAGS).default([]),

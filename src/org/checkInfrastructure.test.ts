@@ -24,3 +24,18 @@ describe("checkInfrastructure", () => {
     expect(check([rack], [{ from: "r", to: "x" }, { from: "r", to: "r" }])).toHaveLength(2);
   });
 });
+
+describe("ports", () => {
+  const sw: Asset = { id: "a", kind: "switch", name: "Core", ports: [{ id: "p1", name: "Gi0/1", type: "gbe" }] };
+  const pc: Asset = { id: "b", kind: "workstation", name: "PC" };
+  const link = (id: string, fromPort: string) => ({ id, from: "a", to: "b", medium: "copper" as const, fromPort });
+  const run = (links: ReturnType<typeof link>[]) => checkInfrastructure({ assets: [sw, pc], links, zones: [] }, new Set());
+
+  it("accepts_a_port_that_exists", () => {
+    expect(run([link("1", "p1")])).toEqual([]);
+  });
+  it("refuses_an_unknown_port_or_two_cables_in_one", () => {
+    expect(run([link("1", "nope")])).toEqual(["A connection uses a port Core does not have"]);
+    expect(run([link("1", "p1"), link("2", "p1")])).toEqual(["Gi0/1 of Core has two connections"]);
+  });
+});

@@ -6,20 +6,45 @@ import type { OrgService } from "./orgService.js";
 
 /** 2 MB of picture in base64, with room for the JSON. */
 const PLAN_BODY_LIMIT = "2900kb";
-const INFRASTRUCTURE_BODY_LIMIT = "600kb";
-export const LARGE_ORG_BODIES = /^\/api\/v1\/sites\/[^/]+\/(plans|infrastructure)\/?$/; // e.g. /api/v1/sites/org-1/plans
+const INFRASTRUCTURE_BODY_LIMIT = "2800kb"; // hundreds of switches with their ports, under nginx's 3 MB
+const UNIT_BODY_LIMIT = "600kb"; // documentation pages
+export const LARGE_ORG_BODIES = /^\/api\/v1\/sites\/[^/]+\/(plans|infrastructure)\/?$|^\/api\/v1\/org\/units(\/[^/]+)?\/?$/; // e.g. /api/v1/sites/org-1/plans
 
 const id = z.string().min(1).max(64);
 const name = z.string().trim().min(1).max(64);
 const share = z.number().min(0).max(1);
+export const resourceLinks = z
+  .array(z.object({ label: z.string().trim().min(1).max(80), url: z.string().trim().min(1).max(500) }))
+  .max(30)
+  .default([]);
+const text = (max: number) => z.string().trim().max(max).optional();
 const orgUnit = z.object({
-  kind: z.enum(["region", "site", "department"]),
+  kind: z.enum(["region", "site", "department", "project"]),
   name: z.string().trim().min(1).max(48),
   parentId: id.optional(),
-  address: z.string().trim().max(200).optional(),
+  description: text(2000),
+  address: text(200),
+  city: text(80),
+  postalCode: text(20),
+  country: text(80),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  phone: text(40),
+  email: text(254),
+  openingHours: text(200),
+  links: resourceLinks,
+  documents: z.array(z.object({ title: z.string().trim().min(1).max(120), body: z.string().max(20_000) })).max(20).default([]),
+});
+const port = z.object({
+  id,
+  name: z.string().trim().min(1).max(40),
+  type: z.enum(["console", "ethernet", "fast_ethernet", "gbe", "gbe_2_5", "gbe_5", "gbe_10", "sfp", "sfp_plus", "sfp28", "qsfp_plus", "qsfp28", "usb", "proprietary"]),
+  role: z.string().trim().max(40).optional(),
 });
 const asset = z.object({
   id,
+  model: z.string().trim().max(80).optional(),
+  ports: z.array(port).max(128).optional(),
   kind: z.enum(["rack", "server", "switch", "router", "firewall", "access_point", "patch_panel", "ups", "workstation", "camera", "door", "robot", "other"]),
   name,
   address: z.string().trim().max(120).optional(),
@@ -37,7 +62,7 @@ const asset = z.object({
 const infrastructure = z.object({
   version: z.number().int().min(0),
   assets: z.array(asset).max(500),
-  links: z.array(z.object({ id, from: id, to: id, medium: z.enum(["copper", "fiber", "wireless"]), label: z.string().trim().max(40).optional() })).max(1000),
+  links: z.array(z.object({ id, from: id, to: id, medium: z.enum(["copper", "fiber", "dac", "wireless", "console", "proprietary"]), fromPort: id.optional(), toPort: id.optional(), label: z.string().trim().max(40).optional() })).max(1000),
   zones: z.array(z.object({ id, planId: id, name, line: z.enum(["dashed", "dotted"]), x: share, y: share, width: share, height: share })).max(200),
 });
 const plan = z.object({ name, image: z.string().min(1).optional() });
@@ -57,10 +82,10 @@ const param = (req: Request, key: string) => String(req.params[key]);
 export function organisationRoutes({ org, infrastructure: sites, guard }: Dependencies): Router {
   const router = Router();
   router.get("/org/units", guard("operator"), (_req, res) => void res.json(org.list()));
-  router.post("/org/units", guard("admin"), handle(async (req, res) => {
+  router.post("/org/units", guard("admin"), express.json({ limit: UNIT_BODY_LIMIT }), handle(async (req, res) => {
     res.status(201).json(await org.create(orgUnit.parse(req.body), actorOf(res)));
   }));
-  router.put("/org/units/:unitId", guard("admin"), handle(async (req, res) => {
+  router.put("/org/units/:unitId", guard("admin"), express.json({ limit: UNIT_BODY_LIMIT }), handle(async (req, res) => {
     res.json(await org.update(param(req, "unitId"), orgUnit.parse(req.body), actorOf(res)));
   }));
   router.delete("/org/units/:unitId", guard("admin"), handle(async (req, res) => {
