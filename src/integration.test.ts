@@ -623,6 +623,28 @@ describe("organisation and infrastructure", () => {
   });
 });
 
+describe("clearance", () => {
+  const post = (path: string, body: object = {}, token = tokens.admin) => api(path, token, { method: "POST", body: JSON.stringify(body) });
+
+  it("locks_a_site_and_its_plans_until_the_group_is_granted_the_level", async () => {
+    const levels = (await (await post("/clearance/presets/numbered")).json()) as Array<{ id: string; rank: number }>;
+    expect((await post("/clearance/presets/numbered", {}, tokens.operator)).status).toBe(403);
+    const site = (await (await post("/org/units", { kind: "site", name: "Vault", address: "1 Secret street", requiredLevelId: levels[3]!.id })).json()) as OrgUnit;
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2]).toString("base64");
+    const plan = (await (await post(`/sites/${site.id}/plans`, { name: "B1", image: png })).json()) as { id: string };
+    const paths = [`/sites/${site.id}/infrastructure`, `/sites/${site.id}/plans`, `/plans/${plan.id}/image`];
+
+    for (const path of paths) expect((await api(path, tokens.operator)).status, path).toBe(403);
+    for (const path of paths) expect((await api(path, tokens.admin)).status, path).toBe(200);
+    const seen = ((await (await api("/org/units", tokens.operator)).json()) as OrgUnit[]).find((unit) => unit.id === site.id)!;
+    expect(seen.restricted).toBe(true);
+    expect(seen.address).toBeUndefined();
+
+    expect((await post("/clearance/grants", { levelId: levels[4]!.id, subject: "role", subjectId: "operator" })).status).toBe(201);
+    for (const path of paths) expect((await api(path, tokens.operator)).status, path).toBe(200);
+  });
+});
+
 describe("own profile", () => {
   const signedInAs = async (email: string | undefined) =>
     (await runtime.sessions.issue({ username: email ?? "nobody", displayName: "Me", role: "viewer", provider: "entra", email })).token;

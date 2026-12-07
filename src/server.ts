@@ -21,6 +21,7 @@ import { attachDeviceGateway } from "./fleet/gateway.js";
 import { DeviceRegistry } from "./fleet/registry.js";
 import { loadOrCreateServerIdentity } from "./fleet/serverIdentity.js";
 import { AccountDirectory, type SeenAccount } from "./people/accountDirectory.js";
+import { ClearanceService } from "./org/clearanceService.js";
 import { InfrastructureService } from "./org/infrastructureService.js";
 import { OrgService } from "./org/orgService.js";
 import { PeopleService } from "./people/peopleService.js";
@@ -62,6 +63,12 @@ export async function createRuntime(config: Config, database: Database) {
   });
   infrastructure = await InfrastructureService.load(database, (siteId) => org.isSite(siteId), changed);
   people = await PeopleService.load(database, fleet, faces, directory, org);
+  const clearance = await ClearanceService.load(database, {
+    units: () => org.list(),
+    personByEmail: (email) => people.clearedByEmail(email),
+    onChanged: () => changed(),
+  });
+  people.describeClearancesWith((person, role) => clearance.clearancesOf(person, role));
   const alerts = await AlertService.load(database, fleet);
   const profileRequests = await ProfileRequests.load(database, people, (text, severity) => alerts.recordPeople(text, severity));
   const recognition = new RecognitionService(fleet, people, faces, finder);
@@ -83,6 +90,7 @@ export async function createRuntime(config: Config, database: Database) {
     alerts,
     org,
     infrastructure,
+    clearance,
     profileRequests,
     phones,
     announcements,

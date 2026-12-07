@@ -1,6 +1,7 @@
 import express, { Router, type Request, type RequestHandler, type Response } from "express";
 import type { Role, SessionUser } from "@ctos/contract";
 import { z } from "zod";
+import type { ClearanceService } from "./clearanceService.js";
 import type { InfrastructureService } from "./infrastructureService.js";
 import type { OrgService } from "./orgService.js";
 
@@ -33,6 +34,7 @@ const orgUnit = z.object({
   email: text(254),
   openingHours: text(200),
   links: resourceLinks,
+  requiredLevelId: id.optional(),
   documents: z.array(z.object({ title: z.string().trim().min(1).max(120), body: z.string().max(20_000) })).max(20).default([]),
 });
 const port = z.object({
@@ -66,22 +68,31 @@ const infrastructure = z.object({
   zones: z.array(z.object({ id, planId: id, name, line: z.enum(["dashed", "dotted"]), x: share, y: share, width: share, height: share })).max(200),
 });
 const plan = z.object({ name, image: z.string().min(1).optional() });
+const level = z.object({
+  code: z.string().trim().min(1).max(8),
+  name,
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  rank: z.number().int().min(0).max(1000),
+});
+const grant = z.object({ levelId: id, subject: z.enum(["role", "site", "department", "person"]), subjectId: id, siteId: id.optional() });
 
 interface Dependencies {
   org: OrgService;
   infrastructure: InfrastructureService;
+  clearance: ClearanceService;
   guard: (minimum: Role) => RequestHandler;
 }
 
 const handle = (work: (req: Request, res: Response) => Promise<void> | void): RequestHandler =>
   (req, res, next) => Promise.resolve(work(req, res)).catch(next);
-const actorOf = (res: Response) => (res.locals.user as SessionUser).username;
+const userOf = (res: Response) => res.locals.user as SessionUser;
+const actorOf = (res: Response) => userOf(res).username;
 const param = (req: Request, key: string) => String(req.params[key]);
 
 /** Organisation, plans and infrastructure: operators read, admins write. */
-export function organisationRoutes({ org, infrastructure: sites, guard }: Dependencies): Router {
+export function organisationRoutes({ org, infrastructure: sites, clearance, guard }: Dependencies): Router {
   const router = Router();
-  router.get("/org/units", guard("operator"), (_req, res) => void res.json(org.list()));
+  router.get("/org/units", guard("operator"), (_req, res) => void res.json(clearance.visibleUnits(userOf(res))));
   router.post("/org/units", guard("admin"), express.json({ limit: UNIT_BODY_LIMIT }), handle(async (req, res) => {
     res.status(201).json(await org.create(orgUnit.parse(req.body), actorOf(res)));
   }));
@@ -94,19 +105,47 @@ export function organisationRoutes({ org, infrastructure: sites, guard }: Depend
   }));
 
   router.get("/sites/:siteId/infrastructure", guard("operator"), handle(async (req, res) => {
+    clearance.requireView(userOf(res), param(req, "siteId"));
     res.json(await sites.get(param(req, "siteId")));
   }));
   router.put("/sites/:siteId/infrastructure", guard("admin"), express.json({ limit: INFRASTRUCTURE_BODY_LIMIT }), handle(async (req, res) => {
     const { version, ...content } = infrastructure.parse(req.body);
     res.json(await sites.save(param(req, "siteId"), content, version, actorOf(res)));
   }));
-  router.get("/sites/:siteId/plans", guard("operator"), (req, res) => void res.json(sites.plansOf(param(req, "siteId"))));
+  router.get("/sites/:siteId/plans", guard("operator"), (req, res) => {
+    clearance.requireView(userOf(res), param(req, "siteId"));
+    res.json(sites.plansOf(param(req, "siteId")));
+  });
   router.post("/sites/:siteId/plans", guard("admin"), express.json({ limit: PLAN_BODY_LIMIT }), handle(async (req, res) => {
     res.status(201).json(await sites.addPlan(param(req, "siteId"), plan.parse(req.body), actorOf(res)));
   }));
-  router.get("/plans/:planId/image", guard("operator"), (req, res) => void res.json({ image: sites.imageOf(param(req, "planId")) }));
+  router.get("/plans/:planId/image", guard("operator"), (req, res) => {
+    clearance.requireView(userOf(res), sites.siteOfPlan(param(req, "planId")));
+    res.json({ image: sites.imageOf(param(req, "planId")) });
+  });
   router.delete("/plans/:planId", guard("admin"), handle(async (req, res) => {
     await sites.removePlan(param(req, "planId"), actorOf(res));
+    res.sendStatus(204);
+  }));
+  router.get("/clearance", guard("operator"), (_req, res) => void res.json(clearance.scheme()));
+  router.post("/clearance/levels", guard("admin"), handle(async (req, res) => {
+    res.status(201).json(await clearance.addLevel(level.parse(req.body), actorOf(res)));
+  }));
+  router.put("/clearance/levels/:levelId", guard("admin"), handle(async (req, res) => {
+    res.json(await clearance.updateLevel(param(req, "levelId"), level.parse(req.body), actorOf(res)));
+  }));
+  router.delete("/clearance/levels/:levelId", guard("admin"), handle(async (req, res) => {
+    await clearance.removeLevel(param(req, "levelId"), actorOf(res));
+    res.sendStatus(204);
+  }));
+  router.post("/clearance/presets/:presetId", guard("admin"), handle(async (req, res) => {
+    res.json(await clearance.applyPreset(param(req, "presetId"), actorOf(res)));
+  }));
+  router.post("/clearance/grants", guard("admin"), handle(async (req, res) => {
+    res.status(201).json(await clearance.grant(grant.parse(req.body), actorOf(res)));
+  }));
+  router.delete("/clearance/grants/:grantId", guard("admin"), handle(async (req, res) => {
+    await clearance.revoke(param(req, "grantId"), actorOf(res));
     res.sendStatus(204);
   }));
   return router;

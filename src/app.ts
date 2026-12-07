@@ -21,6 +21,7 @@ import type { PeopleService } from "./people/peopleService.js";
 import type { ProfileRequests } from "./people/profileRequests.js";
 import type { PhoneService } from "./phone/phoneService.js";
 import { log } from "./log.js";
+import type { ClearanceService } from "./org/clearanceService.js";
 import type { InfrastructureService } from "./org/infrastructureService.js";
 import type { OrgService } from "./org/orgService.js";
 import { LARGE_ORG_BODIES, organisationRoutes, resourceLinks } from "./org/routes.js";
@@ -35,6 +36,7 @@ export interface AppDependencies {
   alerts: AlertService;
   org: OrgService;
   infrastructure: InfrastructureService;
+  clearance: ClearanceService;
   profileRequests: ProfileRequests;
   announcements: AnnouncementService;
   phones: PhoneService;
@@ -352,7 +354,7 @@ export function createApp(deps: AppDependencies) {
     res.sendStatus(204);
   }));
 
-  api.use(organisationRoutes({ org: deps.org, infrastructure: deps.infrastructure, guard }));
+  api.use(organisationRoutes({ org: deps.org, infrastructure: deps.infrastructure, clearance: deps.clearance, guard }));
 
   // A person's own profile. Any signed-in user, only ever about the address of their session.
   api.get("/me/profile", guard("viewer"), (_req, res) => void res.json(deps.profileRequests.mine(user(res))));

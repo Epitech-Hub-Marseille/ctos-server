@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Person, PersonProfile, PersonRole, Role } from "@ctos/contract";
+import type { Person, PersonClearance, PersonProfile, PersonRole, Role } from "@ctos/contract";
 import { MAX_SYNCED_PEOPLE, type DeviceMessage } from "@ctos/contract/link";
 import { HttpError } from "../auth/errors.js";
 import type { Collection, Database } from "../db/database.js";
@@ -40,6 +40,7 @@ export class PeopleService {
   /** The one request each device is showing right now. Lost on restart, the purge then drops the pending state. */
   private readonly asking = new Map<string, { personId: string; until: number }>();
   private readonly enrolledListeners: Array<(personId: string) => void> = [];
+  private clearancesOf: (person: { id: string; departmentIds: string[] }, role: Role | undefined) => PersonClearance[] = () => [];
 
   private constructor(
     private readonly collection: Collection<Stored>,
@@ -66,6 +67,17 @@ export class PeopleService {
     fleet.onDeviceReady((deviceId) => service.sync(deviceId));
     await service.purge();
     return service;
+  }
+
+  /** Set once the clearance scheme is loaded, which itself needs the profiles. */
+  describeClearancesWith(describe: PeopleService["clearancesOf"]): void {
+    this.clearancesOf = describe;
+  }
+
+  /** Enough of a profile to apply clearance grants, without building the whole view. */
+  clearedByEmail(email: string | undefined): { id: string; departmentIds: string[] } | undefined {
+    const wanted = email?.toLowerCase();
+    return wanted ? this.people.find((person) => person.email?.toLowerCase() === wanted) : undefined;
   }
 
   /** Told when a person gives consent on a device. */
@@ -267,8 +279,11 @@ export class PeopleService {
     const account = this.accounts.find(person.email);
     const hasServerFace = this.faces.isRecognising && person.status === "enrolled" ? this.faces.of(person.id) !== undefined : undefined;
     const managerName = this.people.find((candidate) => candidate.id === person.managerId)?.name;
+    const clearances = this.clearancesOf(person, account?.role);
     return {
       ...person,
+      ...(clearances.length ? { clearances } : {}),
+      ...(account?.role === "admin" ? { isAdminAccount: true } : {}),
       departments: person.departmentIds.flatMap((id) => this.departments.departmentLabel(id) ?? []),
       ...(managerName ? { managerName } : {}),
       ...(account ? { account, role: ROLE_OF_ACCOUNT[account.role] } : {}),

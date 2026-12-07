@@ -54,6 +54,12 @@ export class InfrastructureService {
       .map(({ image, ...plan }) => ({ ...plan, hasImage: image !== undefined }));
   }
 
+  siteOfPlan(planId: string): string {
+    const plan = this.plans.find((candidate) => candidate.id === planId);
+    if (!plan) throw new HttpError(404, "not_found", `Unknown plan "${planId}"`);
+    return plan.siteId;
+  }
+
   imageOf(planId: string): string {
     const image = this.plans.find((plan) => plan.id === planId)?.image;
     if (!image) throw new HttpError(404, "not_found", "This plan has no picture");
