@@ -576,7 +576,8 @@ describe("organisation and infrastructure", () => {
     const marseille = await unit({ kind: "site", name: "Marseille" });
     const lille = await unit({ kind: "site", name: "Lille" });
     const south = await unit({ kind: "department", name: "Hub", parentId: marseille.id });
-    expect((await post("/org/units", { kind: "department", name: "hub", parentId: marseille.id })).status).toBe(400);
+    const refused = await post("/org/units", { kind: "department", name: "hub", parentId: marseille.id });
+    expect(await refused.json()).toMatchObject({ message: 'The site Marseille already has a department called "hub". Check which site is chosen' });
     const north = await unit({ kind: "department", name: "Hub", parentId: lille.id });
     const person = (await (await post("/people", { name: "Jo", email: "jo@example.org", role: "normal", departmentIds: [south.id, north.id] })).json()) as Person;
     expect(person.departments).toEqual(["Hub (Marseille)", "Hub (Lille)"]);

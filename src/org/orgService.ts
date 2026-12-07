@@ -97,13 +97,19 @@ export class OrgService {
   }
 
   private check({ kind, name, parentId }: OrgUnitRequest, ownId?: string): void {
-    if (this.isTaken(kind, name, parentId, ownId)) {
-      const where = kind === "department" ? " on this site" : "";
-      throw new HttpError(400, "invalid_command", `There is already a ${kind} called "${name}"${where}`);
-    }
+    if (this.isTaken(kind, name, parentId, ownId)) throw new HttpError(400, "invalid_command", this.takenMessage(kind, name, parentId));
     if (!parentId) return;
     const parent = this.units.find((unit) => unit.id === parentId);
     if (!parent || parent.kind !== PARENT_KIND[kind]) throw new HttpError(400, "invalid_command", `A ${kind} cannot be placed there`);
+  }
+
+  /** Names the site, so that a department placed on another one than intended is noticed. */
+  private takenMessage(kind: OrgUnitKind, name: string, parentId: string | undefined): string {
+    if (kind !== "department") return `There is already a ${kind} called "${name}"`;
+    const site = this.units.find((unit) => unit.id === parentId);
+    return site
+      ? `The site ${site.name} already has a department called "${name}". Check which site is chosen`
+      : `There is already a department called "${name}" without a site. Choose the site it belongs to`;
   }
 
   /** Departments only have to differ from the others of their site. */
