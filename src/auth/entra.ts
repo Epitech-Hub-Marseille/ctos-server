@@ -118,9 +118,11 @@ export class EntraAuthenticator {
 
     const username = String(claims.preferred_username ?? claims.email ?? claims.oid ?? "");
     if (!username) throw new HttpError(401, "unauthorized", "The Microsoft token has no user name");
-    const email = typeof claims.email === "string" ? claims.email : username;
+    // The user principal name is controlled by the tenant, the "email" claim can be edited and is not verified.
+    const address = username.includes("@") ? username : typeof claims.email === "string" ? claims.email : undefined;
+    const email = address?.toLowerCase();
     this.observe({ email, username, provider: "entra", role, memberOf: [...asStrings(claims.groups), ...asStrings(claims.roles)] });
-    return { username, displayName: String(claims.name ?? username), role, provider: "entra" };
+    return { username, displayName: String(claims.name ?? username), role, provider: "entra", ...(email ? { email } : {}) };
   }
 
   private sweep(now: number): void {

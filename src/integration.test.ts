@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { DeviceLinkClient, generateIdentity, type DeviceLinkOptions } from "@ctos/contract/link";
-import type { CommandRecord, Person, ServerMessage, SessionUser } from "@ctos/contract";
+import type { CommandRecord, MyProfile, Person, ProfileRequest, ServerMessage, SessionUser } from "@ctos/contract";
 import WebSocket from "ws";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "./config.js";
@@ -65,7 +65,7 @@ async function connectDevice(
 }
 
 beforeAll(async () => {
-  const config = loadConfig({ LOCAL_USERS: "carol:operator", ENROLL_REQUESTS_PER_MINUTE: "1000", DATA_DIR: mkdtempSync(join(tmpdir(), "ctos-it-")) });
+  const config = loadConfig({ LOCAL_USERS: "carol:operator", ENROLL_REQUESTS_PER_MINUTE: "1000", DEVICE_HANDSHAKES_PER_MINUTE: "1000", DATA_DIR: mkdtempSync(join(tmpdir(), "ctos-it-")) });
   runtime = await createRuntime(config, new MemoryDatabase());
   await new Promise<void>((resolve) => runtime.server.listen(0, resolve));
   base = `http://127.0.0.1:${(runtime.server.address() as AddressInfo).port}`;
@@ -564,6 +564,66 @@ describe("people", () => {
     const response = await api("/people", tokens.operator, { method: "POST", body: JSON.stringify(profile()) });
     expect(response.status).toBe(403);
     expect((await api("/people", tokens.viewer)).status).toBe(403);
+  });
+});
+
+describe("own profile", () => {
+  const signedInAs = async (email: string | undefined) =>
+    (await runtime.sessions.issue({ username: email ?? "nobody", displayName: "Me", role: "viewer", provider: "entra", email })).token;
+  const createProfile = async (email: string) =>
+    (await (await api("/people", tokens.admin, { method: "POST", body: JSON.stringify({ name: "Erin", email, role: "normal", departments: ["Hub"] }) })).json()) as Person;
+  const mine = async (token: string) => (await (await api("/me/profile", token)).json()) as MyProfile;
+  const ask = (token: string, kind: string) => api("/me/profile/requests", token, { method: "POST", body: JSON.stringify({ kind }) });
+  const record = async () => (await (await api("/profile-requests", tokens.admin)).json()) as ProfileRequest[];
+
+  it("shows_only_the_profile_with_the_address_of_the_session", async () => {
+    await createProfile("erin@example.org");
+    expect((await mine(await signedInAs("ERIN@example.org"))).profile).toMatchObject({ name: "Erin", departments: ["Hub"] });
+    expect((await mine(await signedInAs("other@example.org"))).profile).toBeNull();
+    expect((await mine(await signedInAs(undefined))).profile).toBeNull();
+  });
+
+  it("lets_the_person_ask_once_and_take_it_back_but_not_change_the_profile", async () => {
+    const created = await createProfile("finn@example.org");
+    const token = await signedInAs("finn@example.org");
+    const asked = (await (await ask(token, "recognition")).json()) as ProfileRequest;
+    expect((await ask(token, "recognition")).status).toBe(400);
+    expect((await api(`/people/${created.id}`, token, { method: "PUT", body: "{}" })).status).toBe(403);
+    expect((await api(`/me/profile/requests/${asked.id}`, token, { method: "DELETE" })).status).toBe(204);
+    expect((await mine(token)).requests[0]).toMatchObject({ kind: "recognition", status: "cancelled" });
+  });
+
+  it("deletes_on_an_admins_acceptance_and_keeps_the_trace_without_the_address", async () => {
+    await createProfile("gus@example.org");
+    const token = await signedInAs("gus@example.org");
+    const asked = (await (await ask(token, "deletion")).json()) as ProfileRequest;
+    expect((await api(`/profile-requests/${asked.id}/accept`, token, { method: "POST" })).status).toBe(403);
+    expect((await api(`/profile-requests/${asked.id}/accept`, tokens.admin, { method: "POST" })).status).toBe(204);
+    expect((await mine(token)).profile).toBeNull();
+    const line = (await record()).find((entry) => entry.id === asked.id);
+    expect(line).toMatchObject({ kind: "deletion", status: "done", requestedBy: "themselves", handledBy: "admin", personName: "Erin" });
+    expect(JSON.stringify(line)).not.toContain("example.org");
+  });
+
+  it("records_a_deletion_an_admin_makes_without_being_asked", async () => {
+    const created = await createProfile("hal@example.org");
+    await api(`/people/${created.id}`, tokens.admin, { method: "DELETE" });
+    expect((await record()).find((line) => line.personId === created.id)).toMatchObject({ kind: "deletion", status: "done", requestedBy: "admin" });
+  });
+
+  it("removes_ones_own_face_at_once_and_closes_a_recognition_request_on_consent", async () => {
+    const { client, deviceId, latest } = await connectSmartDevice();
+    const created = await createProfile("ivy@example.org");
+    const token = await signedInAs("ivy@example.org");
+    await ask(token, "recognition");
+    await api(`/people/${created.id}/enrol`, tokens.admin, { method: "POST", body: JSON.stringify({ deviceId }) });
+    await waitFor(() => latest("people.enrol"));
+    client.sendEnrolment({ personId: created.id, outcome: "accepted" });
+    await waitFor(() => latest("people.sync")?.payload.people.length === 1);
+    expect((await mine(token)).requests[0]).toMatchObject({ kind: "recognition", status: "done" });
+    expect((await api("/me/profile/face", token, { method: "DELETE" })).status).toBe(204);
+    await waitFor(() => latest("people.sync")?.payload.people.length === 0);
+    expect((await mine(token)).profile).toMatchObject({ status: "profile" });
   });
 });
 

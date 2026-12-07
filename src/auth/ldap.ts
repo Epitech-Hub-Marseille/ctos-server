@@ -56,8 +56,9 @@ export class LdapAuthenticator {
     if (!role) throw new HttpError(403, "forbidden", "Your account is not a member of any ctOS group");
 
     const displayName = asStrings(entry[this.config.displayNameAttribute])[0] ?? asStrings(entry.cn)[0] ?? username;
-    this.observe({ email: asStrings(entry.mail)[0], username, provider: "ldap", role, memberOf });
-    return { username, displayName, role, provider: "ldap" };
+    const email = asStrings(entry.mail)[0]?.toLowerCase();
+    this.observe({ email, username, provider: "ldap", role, memberOf });
+    return { username, displayName, role, provider: "ldap", ...(email ? { email } : {}) };
   }
 
   private async findUser(username: string): Promise<Entry | null> {

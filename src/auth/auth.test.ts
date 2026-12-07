@@ -124,7 +124,7 @@ describe("EntraAuthenticator", () => {
 
   it("accepts_a_valid_token_and_maps_the_group_to_a_role", async () => {
     const { jwt, authenticator } = await tokenWith({ groups: ["group-op"] });
-    expect(await authenticator.userFromIdToken(jwt, "n1")).toEqual({ username: "bob@corp.com", displayName: "Bob", role: "operator", provider: "entra" });
+    expect(await authenticator.userFromIdToken(jwt, "n1")).toEqual({ username: "bob@corp.com", displayName: "Bob", role: "operator", provider: "entra", email: "bob@corp.com" });
   });
 
   it("maps_a_built_in_app_role_without_any_configured_group", async () => {

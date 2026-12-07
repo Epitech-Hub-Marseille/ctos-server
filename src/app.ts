@@ -18,6 +18,7 @@ import type { FleetService } from "./fleet/fleet.js";
 import type { DeviceRegistry } from "./fleet/registry.js";
 import type { AnnouncementService } from "./announce/announcementService.js";
 import type { PeopleService } from "./people/peopleService.js";
+import type { ProfileRequests } from "./people/profileRequests.js";
 import type { PhoneService } from "./phone/phoneService.js";
 import { log } from "./log.js";
 
@@ -29,6 +30,7 @@ export interface AppDependencies {
   sounds: SoundStore;
   people: PeopleService;
   alerts: AlertService;
+  profileRequests: ProfileRequests;
   announcements: AnnouncementService;
   phones: PhoneService;
   local: LocalAccounts | null;
@@ -335,7 +337,31 @@ export function createApp(deps: AppDependencies) {
     res.sendStatus(204);
   }));
   api.delete("/people/:personId", guard("admin"), asyncHandler(async (req, res) => {
-    await deps.people.remove(String(req.params.personId), user(res).username);
+    await deps.profileRequests.deleteProfile(String(req.params.personId), user(res).username);
+    res.sendStatus(204);
+  }));
+
+  // A person's own profile. Any signed-in user, only ever about the address of their session.
+  api.get("/me/profile", guard("viewer"), (_req, res) => void res.json(deps.profileRequests.mine(user(res))));
+  api.delete("/me/profile/face", guard("viewer"), asyncHandler(async (_req, res) => {
+    await deps.profileRequests.removeOwnFace(user(res));
+    res.sendStatus(204);
+  }));
+  api.post("/me/profile/requests", guard("viewer"), asyncHandler(async (req, res) => {
+    const { kind } = z.object({ kind: z.enum(["recognition", "deletion"]) }).parse(req.body);
+    res.status(201).json(await deps.profileRequests.ask(user(res), kind));
+  }));
+  api.delete("/me/profile/requests/:requestId", guard("viewer"), asyncHandler(async (req, res) => {
+    await deps.profileRequests.cancel(user(res), String(req.params.requestId));
+    res.sendStatus(204);
+  }));
+  api.get("/profile-requests", guard("admin"), (_req, res) => void res.json(deps.profileRequests.list()));
+  api.post("/profile-requests/:requestId/accept", guard("admin"), asyncHandler(async (req, res) => {
+    await deps.profileRequests.accept(String(req.params.requestId), user(res).username);
+    res.sendStatus(204);
+  }));
+  api.post("/profile-requests/:requestId/decline", guard("admin"), asyncHandler(async (req, res) => {
+    await deps.profileRequests.decline(String(req.params.requestId), user(res).username);
     res.sendStatus(204);
   }));
 

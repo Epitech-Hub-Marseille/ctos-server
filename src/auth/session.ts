@@ -17,7 +17,7 @@ export class SessionService {
 
   async issue(user: SessionUser): Promise<LoginResponse> {
     const expiresAt = new Date(Date.now() + this.ttlHours * 3600 * 1000);
-    const token = await new SignJWT({ name: user.displayName, role: user.role, provider: user.provider })
+    const token = await new SignJWT({ name: user.displayName, role: user.role, provider: user.provider, email: user.email })
       .setProtectedHeader({ alg: ALGORITHM })
       .setSubject(user.username)
       .setIssuer(ISSUER)
@@ -31,9 +31,9 @@ export class SessionService {
   async verify(token: string): Promise<SessionUser | null> {
     try {
       const { payload } = await jwtVerify(token, this.key, { issuer: ISSUER, algorithms: [ALGORITHM] });
-      const { name, role, provider } = payload as Record<string, string>;
+      const { name, role, provider, email } = payload as Record<string, string>;
       if (!payload.sub || !name || !isRole(role) || (provider !== "local" && provider !== "ldap" && provider !== "entra")) return null;
-      return { username: payload.sub, displayName: name, role, provider };
+      return { username: payload.sub, displayName: name, role, provider, ...(email ? { email } : {}) };
     } catch {
       return null;
     }

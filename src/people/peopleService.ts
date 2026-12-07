@@ -29,6 +29,7 @@ type Enrolment = Extract<DeviceMessage, { type: "people.enrolment" }>["payload"]
 export class PeopleService {
   /** The one request each device is showing right now. Lost on restart, the purge then drops the pending state. */
   private readonly asking = new Map<string, { personId: string; until: number }>();
+  private readonly enrolledListeners: Array<(personId: string) => void> = [];
 
   private constructor(
     private readonly collection: Collection<Person>,
@@ -53,6 +54,22 @@ export class PeopleService {
     fleet.onDeviceReady((deviceId) => service.sync(deviceId));
     await service.purge();
     return service;
+  }
+
+  /** Told when a person gives consent on a device. */
+  onEnrolled(listener: (personId: string) => void): void {
+    this.enrolledListeners.push(listener);
+  }
+
+  findByEmail(email: string | undefined): Person | undefined {
+    const wanted = email?.toLowerCase();
+    const found = wanted ? this.people.find((person) => person.email?.toLowerCase() === wanted) : undefined;
+    return found && this.view(found);
+  }
+
+  find(personId: string): Person | undefined {
+    const found = this.people.find((person) => person.id === personId);
+    return found && this.view(found);
   }
 
   list(): Person[] {
@@ -179,6 +196,7 @@ export class PeopleService {
     if (!person.deviceIds.includes(deviceId)) person.deviceIds.push(deviceId);
     await this.collection.put(person.id, person);
     await this.faces.keep(deviceId, person.id);
+    this.enrolledListeners.forEach((listener) => listener(person.id));
   }
 
   private ask(deviceId: string, person: Person, requestedBy: string): void {

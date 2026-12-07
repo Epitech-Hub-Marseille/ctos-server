@@ -55,6 +55,11 @@ export class AlertService {
     if (!isRepeat) this.add({ category: "override", severity, text, deviceId });
   }
 
+  /** Something about a person's own profile. Viewers do not see it. */
+  recordPeople(text: string, severity: Alert["severity"]): void {
+    this.add({ category: "people", severity, text });
+  }
+
   private onActivity(activity: DeviceActivity): void {
     const { deviceId } = activity;
     const device = this.nameOf(deviceId);

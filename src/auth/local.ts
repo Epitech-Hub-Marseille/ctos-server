@@ -127,5 +127,5 @@ export class LocalAccounts {
 }
 
 function toSessionUser({ username, role }: ListedUser): SessionUser {
-  return { username, displayName: username, role, provider: "local" };
+  return { username, displayName: username, role, provider: "local", ...(username.includes("@") ? { email: username.toLowerCase() } : {}) };
 }

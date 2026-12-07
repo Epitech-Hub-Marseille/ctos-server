@@ -29,6 +29,8 @@ const schema = z.object({
   /** Per address, per minute. Sign-in attempts and device enrollment requests. */
   LOGIN_ATTEMPTS_PER_MINUTE: z.coerce.number().int().positive().default(10),
   ENROLL_REQUESTS_PER_MINUTE: z.coerce.number().int().positive().default(10),
+  /** Device connection attempts per address and minute. */
+  DEVICE_HANDSHAKES_PER_MINUTE: z.coerce.number().int().positive().default(30),
   /** The speech service of voice/, for spoken announcements. Without it nothing is announced. */
   VOICE_URL: z.string().optional(),
   /** The vision service of vision/, to recognise faces here. Without it devices recognise by themselves. */
@@ -145,6 +147,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     trustProxyHops: raw.TRUST_PROXY_HOPS,
     loginAttemptsPerMinute: raw.LOGIN_ATTEMPTS_PER_MINUTE,
     enrollRequestsPerMinute: raw.ENROLL_REQUESTS_PER_MINUTE,
+    handshakesPerMinute: raw.DEVICE_HANDSHAKES_PER_MINUTE,
     localUsers: raw.LOCAL_USERS,
     ldap,
     ldapGroups: { admin: raw.LDAP_ADMIN_GROUPS, operator: raw.LDAP_OPERATOR_GROUPS, viewer: raw.LDAP_VIEWER_GROUPS } satisfies RoleGroups,

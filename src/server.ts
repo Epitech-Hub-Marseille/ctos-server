@@ -22,6 +22,7 @@ import { DeviceRegistry } from "./fleet/registry.js";
 import { loadOrCreateServerIdentity } from "./fleet/serverIdentity.js";
 import { AccountDirectory, type SeenAccount } from "./people/accountDirectory.js";
 import { PeopleService } from "./people/peopleService.js";
+import { ProfileRequests } from "./people/profileRequests.js";
 import { PhoneService } from "./phone/phoneService.js";
 import { FaceTemplates } from "./recognition/faceTemplates.js";
 import { httpFaceFinder } from "./recognition/finder.js";
@@ -48,6 +49,7 @@ export async function createRuntime(config: Config, database: Database) {
     void directory.record(seen).catch((error: unknown) => log("database.error", { cause: String(error) }));
   const people = await PeopleService.load(database, fleet, faces, directory);
   const alerts = await AlertService.load(database, fleet);
+  const profileRequests = await ProfileRequests.load(database, people, (text, severity) => alerts.recordPeople(text, severity));
   const recognition = new RecognitionService(fleet, people, faces, finder);
   const phones = PhoneService.load(database, fleet);
   const voice = config.voiceUrl ? httpVoice(config.voiceUrl) : null;
@@ -65,6 +67,7 @@ export async function createRuntime(config: Config, database: Database) {
     sounds,
     people,
     alerts,
+    profileRequests,
     phones,
     announcements,
     local: localUsers.length > 0 ? accounts : null,
@@ -83,10 +86,10 @@ export async function createRuntime(config: Config, database: Database) {
   const deviceWss = new WebSocketServer({ noServer: true, maxPayload: MAX_DEVICE_FRAME_BYTES });
   attachConsoleHub(consoleWss, sessions, fleet);
   const purge = setInterval(() => {
-    people.purge().catch((error: unknown) => log("database.error", { cause: String(error) }));
+    Promise.all([people.purge(), profileRequests.purge()]).catch((error: unknown) => log("database.error", { cause: String(error) }));
   }, PEOPLE_PURGE_INTERVAL_MS).unref();
   server.on("close", () => clearInterval(purge));
-  attachDeviceGateway({ wss: deviceWss, registry, fleet, people, recognition, serverPrivateKey: identity.privateKey, trustProxyHops: config.trustProxyHops });
+  attachDeviceGateway({ wss: deviceWss, registry, fleet, people, recognition, serverPrivateKey: identity.privateKey, trustProxyHops: config.trustProxyHops, handshakesPerMinute: config.handshakesPerMinute });
 
   server.on("upgrade", (request, socket, head) => {
     const { pathname } = new URL(request.url ?? "/", "http://localhost");

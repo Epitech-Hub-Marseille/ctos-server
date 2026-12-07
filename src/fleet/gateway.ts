@@ -12,7 +12,6 @@ import type { Controller, DeviceFrame, FleetService, DeviceConnection } from "./
 import { SlidingWindowLimiter } from "./limiter.js";
 import type { DeviceRegistry } from "./registry.js";
 
-const HANDSHAKES_PER_MINUTE = 30;
 
 /**
  * Address of the device. Behind N trusted proxies it is the Nth entry from the right of X-Forwarded-For,
@@ -33,14 +32,15 @@ interface GatewayOptions {
   recognition: RecognitionService;
   serverPrivateKey: string;
   trustProxyHops: number;
+  handshakesPerMinute: number;
 }
 
 /**
  * Device endpoint. Runs the signed key exchange from ADR 0002, then exchanges encrypted frames.
  * Every failure before the session is ready closes with 4401 so a probe learns nothing.
  */
-export function attachDeviceGateway({ wss, registry, fleet, people, recognition, serverPrivateKey, trustProxyHops }: GatewayOptions): void {
-  const limiter = new SlidingWindowLimiter(HANDSHAKES_PER_MINUTE, 60_000);
+export function attachDeviceGateway({ wss, registry, fleet, people, recognition, serverPrivateKey, trustProxyHops, handshakesPerMinute }: GatewayOptions): void {
+  const limiter = new SlidingWindowLimiter(handshakesPerMinute, 60_000);
 
   wss.on("connection", (socket: WebSocket, request: IncomingMessage) => {
     const address = clientAddress(request, trustProxyHops);
