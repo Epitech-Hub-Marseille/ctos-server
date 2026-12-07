@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { RESTRICTED_NAME } from "@ctos/contract";
 import type {
   ClearanceGrant, ClearanceGrantRequest, ClearanceKind, ClearanceLevel, ClearanceLevelRequest, ClearanceScheme, OrgUnit,
-  PersonClearance, Role, SessionUser,
+  Person, PersonClearance, Role, SessionUser,
 } from "@ctos/contract";
 import { HttpError } from "../auth/errors.js";
 import type { Collection, Database } from "../db/database.js";
@@ -85,18 +86,44 @@ export class ClearanceService {
     }
   }
 
-  /** Units as this user may see them: locked ones keep their name and place in the organisation only. */
+  /** Units as this user may see them: locked ones keep their kind and place in the organisation only. */
   visibleUnits(user: SessionUser): OrgUnit[] {
-    return this.context.units().map((unit) =>
-      this.canView(user, unit)
-        ? unit
-        : { id: unit.id, kind: unit.kind, name: unit.name, parentId: unit.parentId, requiredLevelIds: unit.requiredLevelIds, requiredLevelMatch: unit.requiredLevelMatch, restricted: true },
-    );
+    const units = this.context.units().map((unit): OrgUnit => {
+      if (this.canView(user, unit)) return unit;
+      const { id, kind, parentId, requiredLevelIds, requiredLevelMatch } = unit;
+      return { id, kind, name: RESTRICTED_NAME, parentId, requiredLevelIds, requiredLevelMatch, restricted: true };
+    });
+    // Sorted again: the position of a locked unit in the list would hint at its name.
+    return units.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Profiles as this user may read them: they repeat the names of departments, projects and sites. */
+  redactPeople(user: SessionUser, people: Person[]): Person[] {
+    const locked = this.context.units().filter((unit) => !this.canView(user, unit));
+    if (locked.length === 0) return people;
+    const lockedIds = new Set(locked.map((unit) => unit.id));
+    const namesOf = (kind: OrgUnit["kind"]) => locked.filter((unit) => unit.kind === kind).map((unit) => unit.name);
+    const lockedSites = namesOf("site");
+    const lockedProjects = new Set(namesOf("project").map((name) => name.toLowerCase()));
+    const unique = (names: string[]) => [...new Set(names)];
+    // A department sharing its name with another is labelled "Name (Site)".
+    const withoutSite = (label: string) =>
+      lockedSites.reduce((text, site) => text.replace(`(${site})`, `(${RESTRICTED_NAME})`), label);
+
+    return people.map((person) => ({
+      ...person,
+      departments: unique(person.departments.map((label, index) =>
+        lockedIds.has(person.departmentIds[index]!) ? RESTRICTED_NAME : withoutSite(label))),
+      projects: unique(person.projects.map((name) => (lockedProjects.has(name.toLowerCase()) ? RESTRICTED_NAME : name))),
+      ...(person.clearances
+        ? { clearances: person.clearances.map((held) => (held.site && lockedSites.includes(held.site) ? { ...held, site: RESTRICTED_NAME } : held)) }
+        : {}),
+    }));
   }
 
   requireView(user: SessionUser, unitId: string): void {
     const unit = this.context.units().find((candidate) => candidate.id === unitId);
-    if (unit && !this.canView(user, unit)) throw new HttpError(403, "forbidden", `Your clearance does not open ${unit.name}`);
+    if (unit && !this.canView(user, unit)) throw new HttpError(403, "forbidden", "Restricted: your clearance does not open this");
   }
 
   /** What a person holds in each kind: intersite, then each site where it is higher than that. */

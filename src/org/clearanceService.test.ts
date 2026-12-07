@@ -1,4 +1,4 @@
-import type { OrgUnit, SessionUser } from "@ctos/contract";
+import type { OrgUnit, Person, SessionUser } from "@ctos/contract";
 import { describe, expect, it } from "vitest";
 import { MemoryDatabase } from "../db/database.js";
 import { ClearanceService } from "./clearanceService.js";
@@ -86,6 +86,15 @@ describe("ClearanceService", () => {
     expect(clearance.canView(user("operator"), vault)).toBe(false);
     await clearance.grant({ levelId: high.id, subject: "role", subjectId: "operator" }, "root");
     expect(clearance.canView(user("operator"), vault)).toBe(true);
+  });
+
+  it("replaces_locked_names_where_profiles_repeat_them", async () => {
+    const { clearance, low } = await setUp();
+    units.push({ id: "prj", kind: "project", name: "Black Box", requiredLevelIds: [low.id] });
+    const profile = { departmentIds: ["sec"], departments: ["Security (Marseille)"], projects: ["black box", "Website"] } as Person;
+    const [seen] = clearance.redactPeople(user("operator"), [profile]);
+    units.pop();
+    expect(seen).toMatchObject({ departments: ["Security (Marseille)"], projects: ["Restricted", "Website"] });
   });
 
   it("refuses_two_required_levels_of_one_kind", async () => {

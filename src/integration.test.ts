@@ -640,6 +640,9 @@ describe("clearance", () => {
     const seen = ((await (await api("/org/units", tokens.operator)).json()) as OrgUnit[]).find((unit) => unit.id === site.id)!;
     expect(seen.restricted).toBe(true);
     expect(seen.address).toBeUndefined();
+    expect(seen.name).toBe("Restricted");
+    const refusal = await (await api(paths[0]!, tokens.operator)).text();
+    expect(refusal).not.toContain("Vault");
 
     expect((await post("/clearance/grants", { levelId: levels[4]!.id, subject: "role", subjectId: "operator" })).status).toBe(201);
     for (const path of paths) expect((await api(path, tokens.operator)).status, path).toBe(200);

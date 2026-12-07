@@ -333,7 +333,7 @@ export function createApp(deps: AppDependencies) {
   });
 
   // ctZNOS profiles
-  api.get("/people", guard("operator"), (_req, res) => void res.json(deps.people.list()));
+  api.get("/people", guard("operator"), (_req, res) => void res.json(deps.clearance.redactPeople(user(res), deps.people.list())));
   api.post("/people", guard("admin"), asyncHandler(async (req, res) => {
     res.status(201).json(await deps.people.create(personProfile.parse(req.body), user(res).username));
   }));
