@@ -14,9 +14,10 @@ const user = (role: SessionUser["role"], email?: string): SessionUser => ({ user
 async function setUp() {
   const context = { units: () => units, personByEmail: (email?: string) => (email === "ada@x.org" ? person : undefined), onChanged: () => undefined };
   const clearance = await ClearanceService.load(new MemoryDatabase(), context);
-  const [low, mid, high] = await clearance.applyPreset("corporate", "root");
+  const kind = await clearance.applyPreset("corporate", "root");
+  const [low, mid, high] = clearance.scheme().levels;
   const locked = (levelId: string, id = "mrs") => ({ ...units.find((u) => u.id === id)!, requiredLevelId: levelId });
-  return { clearance, low: low!, mid: mid!, high: high!, locked };
+  return { clearance, kind, low: low!, mid: mid!, high: high!, locked };
 }
 
 describe("ClearanceService", () => {
@@ -53,6 +54,31 @@ describe("ClearanceService", () => {
     await expect(clearance.grant({ levelId: low.id, subject: "role", subjectId: "admin" }, "root")).rejects.toThrow(/admins see everything/);
     await clearance.grant({ levelId: low.id, subject: "role", subjectId: "viewer" }, "root");
     await expect(clearance.removeLevel(low.id, "root")).rejects.toThrow(/granted or required/);
-    await expect(clearance.applyPreset("nato", "root")).rejects.toThrow(/in use/);
+  });
+
+  it("keeps_kinds_apart_even_when_the_rank_would_be_enough", async () => {
+    const { clearance, low, locked } = await setUp();
+    const hub = await clearance.applyPreset("epitech-hub", "root");
+    const director = clearance.scheme().levels.find((level) => level.kindId === hub.id && level.code === "DIR")!;
+    await clearance.grant({ levelId: director.id, subject: "role", subjectId: "operator" }, "root");
+    expect(clearance.canView(user("operator"), locked(low.id))).toBe(false);
+    await clearance.grant({ levelId: low.id, subject: "role", subjectId: "operator" }, "root");
+    expect(clearance.canView(user("operator"), locked(low.id))).toBe(true);
+    expect(clearance.clearancesOf({ id: "x", departmentIds: [] }, "operator").map((c) => [c.kind, c.code])).toEqual([["Corporate (ISO 27001 style)", "PUB"], ["Epitech Hub", "DIR"]]);
+  });
+
+  it("allows_the_same_code_in_two_kinds_but_not_twice_in_one", async () => {
+    const { clearance } = await setUp();
+    await clearance.applyPreset("epitech-hub", "root");
+    const pedagogy = await clearance.applyPreset("epitech-pedagogie", "root");
+    await expect(clearance.addLevel({ kindId: pedagogy.id, code: "dir", name: "x", color: "#000000", rank: 9 }, "root")).rejects.toThrow(/already has a level/);
+  });
+
+  it("puts_levels_stored_before_kinds_into_General", async () => {
+    const database = new MemoryDatabase();
+    await database.collection("clearance_levels").put("l", { id: "l", code: "1", name: "One", color: "#000000", rank: 0 });
+    const clearance = await ClearanceService.load(database, { units: () => [], personByEmail: () => undefined, onChanged: () => undefined });
+    expect(clearance.scheme().kinds.map((kind) => kind.name)).toEqual(["General"]);
+    expect(clearance.scheme().levels[0]!.kindId).toBe(clearance.scheme().kinds[0]!.id);
   });
 });

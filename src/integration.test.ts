@@ -627,7 +627,8 @@ describe("clearance", () => {
   const post = (path: string, body: object = {}, token = tokens.admin) => api(path, token, { method: "POST", body: JSON.stringify(body) });
 
   it("locks_a_site_and_its_plans_until_the_group_is_granted_the_level", async () => {
-    const levels = (await (await post("/clearance/presets/numbered")).json()) as Array<{ id: string; rank: number }>;
+    expect((await post("/clearance/presets/numbered")).status).toBe(201);
+    const { levels } = (await (await api("/clearance", tokens.admin)).json()) as { levels: Array<{ id: string; rank: number }> };
     expect((await post("/clearance/presets/numbered", {}, tokens.operator)).status).toBe(403);
     const site = (await (await post("/org/units", { kind: "site", name: "Vault", address: "1 Secret street", requiredLevelId: levels[3]!.id })).json()) as OrgUnit;
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2]).toString("base64");

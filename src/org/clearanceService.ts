@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type {
-  ClearanceGrant, ClearanceGrantRequest, ClearanceLevel, ClearanceLevelRequest, ClearanceScheme, OrgUnit,
+  ClearanceGrant, ClearanceGrantRequest, ClearanceKind, ClearanceLevel, ClearanceLevelRequest, ClearanceScheme, OrgUnit,
   PersonClearance, Role, SessionUser,
 } from "@ctos/contract";
 import { HttpError } from "../auth/errors.js";
@@ -8,7 +8,10 @@ import type { Collection, Database } from "../db/database.js";
 import { log } from "../log.js";
 import { CLEARANCE_PRESETS } from "./clearancePresets.js";
 
-const MAX_LEVELS = 40;
+const MAX_KINDS = 30;
+const MAX_LEVELS_PER_KIND = 40;
+/** Where levels stored before kinds existed are put. */
+const DEFAULT_KIND_NAME = "General";
 const MAX_GRANTS = 2000;
 
 /** What clearance needs to know about a person to apply the grants. */
@@ -29,9 +32,11 @@ interface Holder {
   person?: ClearedPerson;
 }
 
-/** The clearance scale, who holds which level and what that opens (decision 0017). */
+/** The kinds of clearance and their levels, who holds which and what that opens (decision 0017). */
 export class ClearanceService {
   private constructor(
+    private readonly kindStore: Collection<ClearanceKind>,
+    private kinds: ClearanceKind[],
     private readonly levelStore: Collection<ClearanceLevel>,
     private readonly grantStore: Collection<ClearanceGrant>,
     private levels: ClearanceLevel[],
@@ -42,11 +47,19 @@ export class ClearanceService {
   static async load(database: Database, context: ClearanceContext): Promise<ClearanceService> {
     const levels = database.collection<ClearanceLevel>("clearance_levels");
     const grants = database.collection<ClearanceGrant>("clearance_grants");
-    return new ClearanceService(levels, grants, await levels.all(), await grants.all(), context);
+    const kinds = database.collection<ClearanceKind>("clearance_kinds");
+    const service = new ClearanceService(kinds, await kinds.all(), levels, grants, await levels.all(), await grants.all(), context);
+    await service.adoptLevelsWithoutKind();
+    return service;
   }
 
   scheme(): ClearanceScheme {
-    return { levels: [...this.levels].sort((a, b) => a.rank - b.rank), grants: [...this.grants], presets: CLEARANCE_PRESETS };
+    return {
+      kinds: [...this.kinds].sort((a, b) => a.name.localeCompare(b.name)),
+      levels: [...this.levels].sort((a, b) => a.rank - b.rank),
+      grants: [...this.grants],
+      presets: CLEARANCE_PRESETS,
+    };
   }
 
   /** Whether the user may see inside a site, department or project. Admins always may. */
@@ -55,7 +68,7 @@ export class ClearanceService {
     const required = this.levels.find((level) => level.id === unit.requiredLevelId);
     if (!required) return false; // a requirement naming a level that is gone stays closed
     const siteId = unit.kind === "site" ? unit.id : unit.kind === "department" ? unit.parentId : undefined;
-    const held = this.highest({ role: user.role, person: this.context.personByEmail(user.email) }, siteId);
+    const held = this.highest({ role: user.role, person: this.context.personByEmail(user.email) }, required.kindId, siteId);
     return held !== undefined && held.rank >= required.rank;
   }
 
@@ -73,23 +86,71 @@ export class ClearanceService {
     if (unit && !this.canView(user, unit)) throw new HttpError(403, "forbidden", `Your clearance does not open ${unit.name}`);
   }
 
-  /** What a person holds: intersite, then each site where it is higher than that. */
+  /** What a person holds in each kind: intersite, then each site where it is higher than that. */
   clearancesOf(person: ClearedPerson, role: Role | undefined): PersonClearance[] {
     const holder = { role, person };
-    const everywhere = this.highest(holder, undefined);
-    const sites = this.context.units().filter((unit) => unit.kind === "site").flatMap((site) => {
-      const here = this.highest(holder, site.id);
-      return here && here.rank > (everywhere?.rank ?? -Infinity) ? [{ site: site.name, level: here }] : [];
-    });
-    return [...(everywhere ? [{ level: everywhere }] : []), ...sites].map(({ level, ...place }) => {
-      const { code, name, color, rank } = level;
-      return { ...place, code, name, color, rank };
+    const sites = this.context.units().filter((unit) => unit.kind === "site");
+    return this.scheme().kinds.flatMap((kind) => {
+      const shown = (level: ClearanceLevel, site?: string): PersonClearance => {
+        const { code, name, color, rank } = level;
+        return { kind: kind.name, ...(site ? { site } : {}), code, name, color, rank };
+      };
+      const everywhere = this.highest(holder, kind.id, undefined);
+      const higher = sites.flatMap((site) => {
+        const here = this.highest(holder, kind.id, site.id);
+        return here && here.rank > (everywhere?.rank ?? -Infinity) ? [shown(here, site.name)] : [];
+      });
+      return [...(everywhere ? [shown(everywhere)] : []), ...higher];
     });
   }
 
+  async addKind(name: string, actor: string): Promise<ClearanceKind> {
+    if (this.kinds.length >= MAX_KINDS) throw new HttpError(400, "invalid_command", `There can be at most ${MAX_KINDS} kinds`);
+    this.requireFreeKindName(name);
+    const kind = { id: `knd-${randomBytes(6).toString("hex")}`, name };
+    this.kinds.push(kind);
+    await this.kindStore.put(kind.id, kind);
+    this.changed("clearance.kind_added", actor, { kindId: kind.id });
+    return kind;
+  }
+
+  async renameKind(kindId: string, name: string, actor: string): Promise<ClearanceKind> {
+    const kind = this.requireKind(kindId);
+    this.requireFreeKindName(name, kindId);
+    kind.name = name;
+    await this.kindStore.put(kind.id, kind);
+    this.changed("clearance.kind_renamed", actor, { kindId });
+    return kind;
+  }
+
+  async removeKind(kindId: string, actor: string): Promise<void> {
+    this.requireKind(kindId);
+    const own = this.levels.filter((level) => level.kindId === kindId);
+    if (own.some((level) => this.isInUse(level.id))) {
+      throw new HttpError(400, "invalid_command", "Levels of this kind are granted or required somewhere, remove that first");
+    }
+    for (const level of own) await this.levelStore.delete(level.id);
+    this.levels = this.levels.filter((level) => level.kindId !== kindId);
+    this.kinds = this.kinds.filter((kind) => kind.id !== kindId);
+    await this.kindStore.delete(kindId);
+    this.changed("clearance.kind_removed", actor, { kindId });
+  }
+
+  /** Adds a kind named after the preset, with its levels. */
+  async applyPreset(presetId: string, actor: string): Promise<ClearanceKind> {
+    const preset = CLEARANCE_PRESETS.find((candidate) => candidate.id === presetId);
+    if (!preset) throw new HttpError(404, "not_found", `Unknown preset "${presetId}"`);
+    const kind = await this.addKind(preset.name, actor);
+    for (const level of preset.levels) await this.addLevel({ ...level, kindId: kind.id }, actor);
+    return kind;
+  }
+
   async addLevel(request: ClearanceLevelRequest, actor: string): Promise<ClearanceLevel> {
-    if (this.levels.length >= MAX_LEVELS) throw new HttpError(400, "invalid_command", `A scale has at most ${MAX_LEVELS} levels`);
-    this.requireFreeCode(request.code);
+    this.requireKind(request.kindId);
+    if (this.levels.filter((level) => level.kindId === request.kindId).length >= MAX_LEVELS_PER_KIND) {
+      throw new HttpError(400, "invalid_command", `A kind has at most ${MAX_LEVELS_PER_KIND} levels`);
+    }
+    this.requireFreeCode(request);
     const level = { ...request, id: `lvl-${randomBytes(6).toString("hex")}` };
     this.levels.push(level);
     await this.levelStore.put(level.id, level);
@@ -99,7 +160,8 @@ export class ClearanceService {
 
   async updateLevel(levelId: string, request: ClearanceLevelRequest, actor: string): Promise<ClearanceLevel> {
     const level = this.requireLevel(levelId);
-    this.requireFreeCode(request.code, levelId);
+    if (request.kindId !== level.kindId) throw new HttpError(400, "invalid_command", "A level stays in its kind");
+    this.requireFreeCode(request, levelId);
     Object.assign(level, request);
     await this.levelStore.put(level.id, level);
     this.changed("clearance.level_changed", actor, { levelId, rank: level.rank });
@@ -116,25 +178,15 @@ export class ClearanceService {
     this.changed("clearance.level_removed", actor, { levelId });
   }
 
-  async applyPreset(presetId: string, actor: string): Promise<ClearanceLevel[]> {
-    const preset = CLEARANCE_PRESETS.find((candidate) => candidate.id === presetId);
-    if (!preset) throw new HttpError(404, "not_found", `Unknown preset "${presetId}"`);
-    if (this.levels.some((level) => this.isInUse(level.id))) {
-      throw new HttpError(400, "invalid_command", "Levels are in use, remove the grants and requirements before replacing the scale");
-    }
-    for (const level of this.levels) await this.levelStore.delete(level.id);
-    this.levels = [];
-    for (const level of preset.levels) await this.addLevel(level, actor);
-    return this.scheme().levels;
-  }
-
   async grant(request: ClearanceGrantRequest, actor: string): Promise<ClearanceGrant> {
     if (this.grants.length >= MAX_GRANTS) throw new HttpError(400, "invalid_command", "Too many grants");
-    this.requireLevel(request.levelId);
+    const { kindId } = this.requireLevel(request.levelId);
     this.requireSubject(request);
     if (request.siteId && !this.unitOfKind(request.siteId, "site")) throw new HttpError(400, "invalid_command", "Unknown site");
-    const same = this.grants.find((g) => g.subject === request.subject && g.subjectId === request.subjectId && g.siteId === request.siteId);
-    if (same) throw new HttpError(400, "invalid_command", "There is already a level for this one there, remove it first");
+    const same = this.grants.find((g) =>
+      g.subject === request.subject && g.subjectId === request.subjectId && g.siteId === request.siteId
+      && this.levels.find((level) => level.id === g.levelId)?.kindId === kindId);
+    if (same) throw new HttpError(400, "invalid_command", "There is already a level of this kind for this one there, remove it first");
     const grant = { ...request, id: `grn-${randomBytes(6).toString("hex")}` };
     this.grants.push(grant);
     await this.grantStore.put(grant.id, grant);
@@ -150,8 +202,8 @@ export class ClearanceService {
     this.changed("clearance.revoked", actor, { ...grant });
   }
 
-  /** The highest level reaching the holder at a site, or intersite when no site is given. */
-  private highest({ role, person }: Holder, siteId: string | undefined): ClearanceLevel | undefined {
+  /** The highest level of a kind reaching the holder at a site, or intersite when no site is given. */
+  private highest({ role, person }: Holder, kindId: string, siteId: string | undefined): ClearanceLevel | undefined {
     const departments = new Set(person?.departmentIds);
     const ownSites = new Set(this.context.units().filter((u) => departments.has(u.id)).map((u) => u.parentId));
     const reaches = (grant: ClearanceGrant): boolean => {
@@ -165,7 +217,7 @@ export class ClearanceService {
     };
     return this.grants
       .filter(reaches)
-      .flatMap((grant) => this.levels.find((level) => level.id === grant.levelId) ?? [])
+      .flatMap((grant) => this.levels.find((level) => level.id === grant.levelId && level.kindId === kindId) ?? [])
       .sort((a, b) => b.rank - a.rank)[0];
   }
 
@@ -194,9 +246,31 @@ export class ClearanceService {
     return level;
   }
 
-  private requireFreeCode(code: string, ownId?: string): void {
-    if (this.levels.some((level) => level.id !== ownId && level.code.toLowerCase() === code.toLowerCase())) {
-      throw new HttpError(400, "invalid_command", `There is already a level "${code}"`);
+  /** Codes only have to differ within their kind: several scales end in "DIR". */
+  private requireFreeCode({ kindId, code }: ClearanceLevelRequest, ownId?: string): void {
+    const isTaken = this.levels.some((level) => level.id !== ownId && level.kindId === kindId && level.code.toLowerCase() === code.toLowerCase());
+    if (isTaken) throw new HttpError(400, "invalid_command", `This kind already has a level "${code}"`);
+  }
+
+  private requireKind(kindId: string): ClearanceKind {
+    const kind = this.kinds.find((candidate) => candidate.id === kindId);
+    if (!kind) throw new HttpError(404, "not_found", `Unknown clearance kind "${kindId}"`);
+    return kind;
+  }
+
+  private requireFreeKindName(name: string, ownId?: string): void {
+    if (this.kinds.some((kind) => kind.id !== ownId && kind.name.toLowerCase() === name.toLowerCase())) {
+      throw new HttpError(400, "invalid_command", `There is already a kind called "${name}"`);
+    }
+  }
+
+  private async adoptLevelsWithoutKind(): Promise<void> {
+    const loose = this.levels.filter((level) => !level.kindId);
+    if (loose.length === 0) return;
+    const kind = this.kinds.find((candidate) => candidate.name === DEFAULT_KIND_NAME) ?? (await this.addKind(DEFAULT_KIND_NAME, "migration"));
+    for (const level of loose) {
+      level.kindId = kind.id;
+      await this.levelStore.put(level.id, level);
     }
   }
 

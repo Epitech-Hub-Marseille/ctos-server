@@ -68,7 +68,9 @@ const infrastructure = z.object({
   zones: z.array(z.object({ id, planId: id, name, line: z.enum(["dashed", "dotted"]), x: share, y: share, width: share, height: share })).max(200),
 });
 const plan = z.object({ name, image: z.string().min(1).optional() });
+const kind = z.object({ name });
 const level = z.object({
+  kindId: id,
   code: z.string().trim().min(1).max(8),
   name,
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
@@ -138,8 +140,18 @@ export function organisationRoutes({ org, infrastructure: sites, clearance, guar
     await clearance.removeLevel(param(req, "levelId"), actorOf(res));
     res.sendStatus(204);
   }));
+  router.post("/clearance/kinds", guard("admin"), handle(async (req, res) => {
+    res.status(201).json(await clearance.addKind(kind.parse(req.body).name, actorOf(res)));
+  }));
+  router.put("/clearance/kinds/:kindId", guard("admin"), handle(async (req, res) => {
+    res.json(await clearance.renameKind(param(req, "kindId"), kind.parse(req.body).name, actorOf(res)));
+  }));
+  router.delete("/clearance/kinds/:kindId", guard("admin"), handle(async (req, res) => {
+    await clearance.removeKind(param(req, "kindId"), actorOf(res));
+    res.sendStatus(204);
+  }));
   router.post("/clearance/presets/:presetId", guard("admin"), handle(async (req, res) => {
-    res.json(await clearance.applyPreset(param(req, "presetId"), actorOf(res)));
+    res.status(201).json(await clearance.applyPreset(param(req, "presetId"), actorOf(res)));
   }));
   router.post("/clearance/grants", guard("admin"), handle(async (req, res) => {
     res.status(201).json(await clearance.grant(grant.parse(req.body), actorOf(res)));
