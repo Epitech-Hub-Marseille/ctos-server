@@ -97,6 +97,23 @@ describe("ClearanceService", () => {
     expect(seen).toMatchObject({ departments: ["Security (Marseille)"], projects: ["Restricted", "Website"] });
   });
 
+  it("passes_a_regions_requirement_down_until_a_unit_overrides_it", async () => {
+    const { clearance, low, high } = await setUp();
+    const region: OrgUnit = { id: "south", kind: "region", name: "South", requiredLevelIds: [high.id] };
+    const site: OrgUnit = { id: "tln", kind: "site", name: "Toulon", parentId: "south" };
+    const room: OrgUnit = { id: "lab", kind: "department", name: "Lab", parentId: "tln" };
+    units.push(region, site, room);
+    await clearance.grant({ levelId: low.id, subject: "role", subjectId: "operator" }, "root");
+    const sees = () => [site, room].map((unit) => clearance.canView(user("operator"), unit));
+    expect(sees()).toEqual([false, false]);
+    site.requiredLevelIds = [low.id];
+    expect(sees()).toEqual([true, true]);
+    site.requiredLevelIds = [];
+    room.isOpenToAll = true;
+    expect(sees()).toEqual([false, true]);
+    units.splice(-3);
+  });
+
   it("refuses_two_required_levels_of_one_kind", async () => {
     const { clearance, low, high } = await setUp();
     expect(() => clearance.checkRequirement([low.id, high.id])).toThrow(/at most one level/);

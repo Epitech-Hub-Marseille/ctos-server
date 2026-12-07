@@ -36,6 +36,7 @@ const orgUnit = z.object({
   links: resourceLinks,
   requiredLevelIds: z.array(id).max(30).optional(),
   requiredLevelMatch: z.enum(["any", "all"]).optional(),
+  isOpenToAll: z.boolean().optional(),
   documents: z.array(z.object({ title: z.string().trim().min(1).max(120), body: z.string().max(20_000) })).max(20).default([]),
 });
 const port = z.object({

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { RESTRICTED_NAME } from "@ctos/contract";
+import { RESTRICTED_NAME, requirementOf } from "@ctos/contract";
 import type {
   ClearanceGrant, ClearanceGrantRequest, ClearanceKind, ClearanceLevel, ClearanceLevelRequest, ClearanceScheme, OrgUnit,
   Person, PersonClearance, Role, SessionUser,
@@ -63,9 +63,10 @@ export class ClearanceService {
     };
   }
 
-  /** Whether the user may see inside a site, department or project. Admins always may. */
+  /** Whether the user may see inside a unit. Admins always may. */
   canView(user: SessionUser, unit: OrgUnit): boolean {
-    if (user.role === "admin" || !unit.requiredLevelIds?.length) return true;
+    const requirement = requirementOf(unit, this.context.units());
+    if (user.role === "admin" || !requirement) return true;
     const holder = { role: user.role, person: this.context.personByEmail(user.email) };
     const siteId = unit.kind === "site" ? unit.id : unit.kind === "department" ? unit.parentId : undefined;
     // A level that no longer exists is met by nobody, so it never opens anything.
@@ -75,7 +76,8 @@ export class ClearanceService {
       const held = this.highest(holder, required.kindId, siteId);
       return held !== undefined && held.rank >= required.rank;
     };
-    return unit.requiredLevelMatch === "all" ? unit.requiredLevelIds.every(isMet) : unit.requiredLevelIds.some(isMet);
+    const { levelIds, match } = requirement;
+    return match === "all" ? levelIds.every(isMet) : levelIds.some(isMet);
   }
 
   /** Two levels of one kind would be pointless: the lower one already lets the higher one in. */
@@ -90,8 +92,8 @@ export class ClearanceService {
   visibleUnits(user: SessionUser): OrgUnit[] {
     const units = this.context.units().map((unit): OrgUnit => {
       if (this.canView(user, unit)) return unit;
-      const { id, kind, parentId, requiredLevelIds, requiredLevelMatch } = unit;
-      return { id, kind, name: RESTRICTED_NAME, parentId, requiredLevelIds, requiredLevelMatch, restricted: true };
+      const { id, kind, parentId, requiredLevelIds, requiredLevelMatch, isOpenToAll } = unit;
+      return { id, kind, name: RESTRICTED_NAME, parentId, requiredLevelIds, requiredLevelMatch, isOpenToAll, restricted: true };
     });
     // Sorted again: the position of a locked unit in the list would hint at its name.
     return units.sort((a, b) => a.name.localeCompare(b.name));
