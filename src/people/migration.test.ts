@@ -10,6 +10,7 @@ describe("profiles of an earlier version", () => {
     const departments = {
       isDepartment: () => true,
       departmentLabel: () => "Hub",
+      isOpenDepartment: () => true,
       ensureDepartment: async (name: string) => { created.push(name); return "org-hub"; },
     };
     const load = () => PeopleService.load(database, { onDeviceReady: () => undefined } as never, { isRecognising: false } as never, { find: () => undefined }, departments);

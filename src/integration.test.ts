@@ -541,6 +541,80 @@ describe("people", () => {
     expect((await find(created.id))!.photo).toBeUndefined();
   });
 
+  it("sends_a_card_only_to_a_device_where_the_person_accepted_it_without_closed_departments", async () => {
+    const send = async (path: string, body: object) =>
+      (await (await api(path, tokens.admin, { method: "POST", body: JSON.stringify(body) })).json()) as { id: string };
+    const kind = await send("/clearance/kinds", { name: "Card test" });
+    const level = await send("/clearance/levels", { kindId: kind.id, code: "S", name: "Secret", color: "#ff0000", rank: 1 });
+    const hidden = await send("/org/units", { kind: "department", name: "Hidden", requiredLevelIds: [level.id] });
+    const open = await send("/org/units", { kind: "department", name: "Card lab" });
+    const created = await createProfile({ ...profile(), title: "Engineer", departmentIds: [hidden.id, open.id] });
+    await send("/clearance/grants", { levelId: level.id, subject: "person", subjectId: created.id });
+    const accept = async (showsCard?: boolean) => {
+      const { client, deviceId, latest } = await connectSmartDevice();
+      await enrol(created.id, deviceId);
+      await waitFor(() => latest("people.enrol"));
+      client.sendEnrolment({ personId: created.id, outcome: "accepted", showsCard });
+      await waitFor(() => latest("people.sync")?.payload.people.length === 1);
+      return latest;
+    };
+
+    const withoutCard = await accept();
+    const withCard = await accept(true);
+
+    await waitFor(() => withCard("people.card"));
+    expect(withCard("people.card")!.payload).toEqual({
+      personId: created.id,
+      title: "Engineer",
+      departments: ["Card lab"],
+      clearances: [{ code: "S", name: "Secret", color: "#ff0000" }],
+    });
+    expect(withoutCard("people.card")).toBeUndefined();
+  });
+
+  it("sends_the_card_after_the_person_allows_it_themselves", async () => {
+    const { client, deviceId, latest } = await connectSmartDevice();
+    const email = "robin@example.org";
+    const own = await createProfile({ ...profile(), email });
+    const { token } = await runtime.sessions.issue({ username: email, displayName: "Robin", role: "viewer", provider: "entra", email });
+    await enrol(own.id, deviceId);
+    await waitFor(() => latest("people.enrol"));
+    client.sendEnrolment({ personId: own.id, outcome: "accepted", photo: "/9j/AAAA" });
+    await waitFor(() => latest("people.sync")?.payload.people.length === 1);
+    expect(latest("people.card")).toBeUndefined();
+
+    const allowed = await api("/me/profile/robot-visibility", token, { method: "PUT", body: JSON.stringify({ show: true }) });
+
+    expect(allowed.status).toBe(204);
+    await waitFor(() => latest("people.card"));
+    // Without a display picture, the one taken when the person accepted is the default.
+    expect(latest("people.card")!.payload).toMatchObject({ personId: own.id, photo: "/9j/AAAA" });
+  });
+
+  it("shows_the_display_picture_a_person_chose_and_the_face_picture_only_by_default", async () => {
+    const { client, deviceId, latest } = await connectSmartDevice();
+    const email = "rowan@example.org"; // another address than the test before, one profile per address
+    const own = await createProfile({ ...profile(), email });
+    const { token } = await runtime.sessions.issue({ username: email, displayName: "Rowan", role: "viewer", provider: "entra", email });
+    await enrol(own.id, deviceId);
+    await waitFor(() => latest("people.enrol"));
+    client.sendEnrolment({ personId: own.id, outcome: "accepted", photo: "/9j/FACE", showsCard: true });
+    await waitFor(() => latest("people.card"));
+    expect(latest("people.card")!.payload.photo).toBe("/9j/FACE");
+
+    const chosen = await api("/me/profile/display-photo", token, { method: "PUT", body: JSON.stringify({ photo: "/9j/CHOSEN" }) });
+    const notAJpeg = await api("/me/profile/display-photo", token, { method: "PUT", body: JSON.stringify({ photo: "iVBORw0K" }) });
+
+    expect(chosen.status).toBe(204);
+    expect(notAJpeg.status).toBe(400);
+    await waitFor(() => latest("people.card")!.payload.photo === "/9j/CHOSEN");
+    const mine = await (await api("/me/profile", token)).json();
+    expect(mine.profile.displayPhoto).toBe("/9j/CHOSEN");
+
+    await api("/me/profile/display-photo", token, { method: "DELETE" });
+    await waitFor(() => latest("people.card")!.payload.photo === "/9j/FACE");
+  });
+
   it("keeps_the_profile_but_no_face_of_a_person_who_declines", async () => {
     const { client, deviceId, latest } = await connectSmartDevice();
     const created = await createProfile();

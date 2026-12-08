@@ -33,7 +33,7 @@ export class RecognitionService {
     this.arriving.delete(deviceId);
     const picture = Buffer.from(data, "base64");
     if (part.personId) this.learn(deviceId, part.personId, picture);
-    else void this.look(deviceId, part.ref, picture);
+    else void this.look(deviceId, part.ref, picture, part.fromVideo ?? false);
   }
 
   /** Only pictures for the question the device is showing are taken, a device cannot invent faces. */
@@ -45,7 +45,7 @@ export class RecognitionService {
     this.templates.offer(deviceId, personId, vector);
   }
 
-  private async look(deviceId: string, ref: number, picture: Buffer): Promise<void> {
+  private async look(deviceId: string, ref: number, picture: Buffer, isFromVideo: boolean): Promise<void> {
     if (!this.finder || this.looking.has(deviceId)) return this.answerFailed(deviceId, ref);
     this.looking.add(deviceId);
     try {
@@ -54,7 +54,15 @@ export class RecognitionService {
       const faces = found.map((face) => seen(face, candidates));
       this.fleet.sendToDevice(deviceId, { type: "face.seen", payload: { ref, faces } });
       const personIds = faces.flatMap((face) => ("personId" in face ? [face.personId] : []));
-      this.fleet.announce({ type: "people.seen", deviceId, at: new Date().toISOString(), personIds, unknown: faces.length - personIds.length });
+      const marks = faces.map((face) => ({ box: face.box, ...("personId" in face ? { personId: face.personId } : {}) }));
+      this.fleet.announce({
+        type: "people.seen",
+        deviceId,
+        at: new Date().toISOString(),
+        personIds,
+        unknown: faces.length - personIds.length,
+        ...(isFromVideo ? { faces: marks } : {}),
+      });
     } catch (error) {
       this.reportFailure(error);
       this.answerFailed(deviceId, ref);

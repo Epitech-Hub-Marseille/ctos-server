@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { OrgUnit, OrgUnitKind, OrgUnitRequest } from "@ctos/contract";
+import { requirementOf, type OrgUnit, type OrgUnitKind, type OrgUnitRequest } from "@ctos/contract";
 import { HttpError } from "../auth/errors.js";
 import type { Collection, Database } from "../db/database.js";
 import { log } from "../log.js";
@@ -54,6 +54,12 @@ export class OrgService {
     const isAmbiguous = this.units.some((other) => other !== unit && other.kind === "department" && sameName(other.name, unit.name));
     const site = this.units.find((candidate) => candidate.id === unit.parentId);
     return isAmbiguous ? `${unit.name} (${site?.name ?? "no site"})` : unit.name;
+  }
+
+  /** Whether a department can be named to anyone, without a clearance. */
+  isOpenDepartment(unitId: string): boolean {
+    const unit = this.units.find((candidate) => candidate.id === unitId && candidate.kind === "department");
+    return unit !== undefined && !requirementOf(unit, this.units);
   }
 
   /** The department of this name, created without a site when there is none. For names stored before departments were units. */

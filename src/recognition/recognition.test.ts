@@ -50,6 +50,15 @@ describe("RecognitionService", () => {
     expect(sent.at(-1)).toMatchObject({ type: "face.seen", payload: { ref: 7, faces: [{ personId: ada.personId, similarity: 1 }] } });
     expect(published.at(-1)).toMatchObject({ type: "people.seen", deviceId: "dev-1", personIds: [ada.personId], unknown: 0 });
   });
+  it("tells_the_console_where_the_faces_are_only_for_pictures_of_the_video", async () => {
+    const { published, service } = await setUp(oneFace);
+    service.onPicturePart("dev-1", { ref: 1, data: "AAAA", end: true });
+    await settled();
+    expect(published.at(-1)).not.toHaveProperty("faces");
+    service.onPicturePart("dev-1", { ref: 2, data: "AAAA", end: true, fromVideo: true });
+    await settled();
+    expect(published.at(-1)).toMatchObject({ faces: [{ box: [0, 0, 1, 1] }] });
+  });
   it("keeps_nothing_of_a_declined_or_unasked_enrolment", async () => {
     const { templates, picture, stopAsking } = await setUp(oneFace);
     picture(ada.personId);

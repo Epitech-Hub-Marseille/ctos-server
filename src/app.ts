@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
 import type { Role, SessionUser } from "@ctos/contract";
-import { fingerprint } from "@ctos/contract/link";
+import { fingerprint, photoSchema } from "@ctos/contract/link";
 import { z } from "zod";
 import type { AlertService } from "./alerts/alertService.js";
 import { parseCommandRequest } from "./console/commandRequest.js";
@@ -360,6 +360,20 @@ export function createApp(deps: AppDependencies) {
   api.get("/me/profile", guard("viewer"), (_req, res) => void res.json(deps.profileRequests.mine(user(res))));
   api.delete("/me/profile/face", guard("viewer"), asyncHandler(async (_req, res) => {
     await deps.profileRequests.removeOwnFace(user(res));
+    res.sendStatus(204);
+  }));
+  api.put("/me/profile/robot-visibility", guard("viewer"), asyncHandler(async (req, res) => {
+    const { show } = z.object({ show: z.boolean() }).parse(req.body);
+    await deps.profileRequests.setOwnCardOnRobots(user(res), show);
+    res.sendStatus(204);
+  }));
+  api.put("/me/profile/display-photo", guard("viewer"), asyncHandler(async (req, res) => {
+    const { photo } = z.object({ photo: photoSchema }).parse(req.body);
+    await deps.profileRequests.setOwnDisplayPhoto(user(res), photo);
+    res.sendStatus(204);
+  }));
+  api.delete("/me/profile/display-photo", guard("viewer"), asyncHandler(async (_req, res) => {
+    await deps.profileRequests.setOwnDisplayPhoto(user(res), null);
     res.sendStatus(204);
   }));
   api.post("/me/profile/requests", guard("viewer"), asyncHandler(async (req, res) => {

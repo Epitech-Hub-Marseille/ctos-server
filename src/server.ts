@@ -59,14 +59,20 @@ export async function createRuntime(config: Config, database: Database) {
     onProject: (oldName, newName) => people.renameProject(oldName, newName),
     onDepartmentDeleted: (departmentId) => people.leaveDepartment(departmentId),
     onSiteDeleted: (siteId) => infrastructure.removeSite(siteId),
-    onChanged: () => changed(),
+    onChanged: () => {
+      changed();
+      people?.syncEveryDevice();
+    },
   });
   infrastructure = await InfrastructureService.load(database, (siteId) => org.isSite(siteId), changed);
   people = await PeopleService.load(database, fleet, faces, directory, org);
   const clearance = await ClearanceService.load(database, {
     units: () => org.list(),
     personByEmail: (email) => people.clearedByEmail(email),
-    onChanged: () => changed(),
+    onChanged: () => {
+      changed();
+      people.syncEveryDevice();
+    },
   });
   people.describeClearancesWith((person, role) => clearance.clearancesOf(person, role));
   const alerts = await AlertService.load(database, fleet);

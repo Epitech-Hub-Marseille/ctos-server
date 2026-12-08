@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Person, PersonClearance, PersonProfile, PersonRole, Role } from "@ctos/contract";
-import { MAX_SYNCED_PEOPLE, type DeviceMessage } from "@ctos/contract/link";
+import { MAX_CARD_ENTRIES, MAX_CARD_ENTRY_CHARS, MAX_SYNCED_PEOPLE, type DeviceMessage } from "@ctos/contract/link";
 import { HttpError } from "../auth/errors.js";
 import type { Collection, Database } from "../db/database.js";
 import type { FleetService } from "../fleet/fleet.js";
@@ -24,11 +24,17 @@ const NO_FACE = { consentedAt: undefined, expiresAt: undefined, askedAt: undefin
 export interface Departments {
   isDepartment(id: string): boolean;
   departmentLabel(id: string): string | undefined;
+  /** Whether anyone may know of this department. */
+  isOpenDepartment(id: string): boolean;
   ensureDepartment(name: string): Promise<string>;
 }
 
 /** A profile as stored: department names are worked out when read. */
-type Stored = Omit<Person, "departments" | "managerName"> & { departments?: string[] };
+type Stored = Omit<Person, "departments" | "managerName"> & {
+  departments?: string[];
+  /** Devices on which the person accepted that a card with their clearances is shown. */
+  cardConsentDeviceIds?: string[];
+};
 
 type Enrolment = Extract<DeviceMessage, { type: "people.enrolment" }>["payload"];
 
@@ -182,7 +188,7 @@ export class PeopleService {
     const person = this.people.find((candidate) => candidate.id === answer.personId);
     if (answer.outcome !== "accepted" || !person) this.faces.discard(deviceId);
     if (!person) return this.sync(deviceId); // deleted while the question was on the screen
-    if (answer.outcome === "accepted") await this.accept(person, deviceId, answer.photo);
+    if (answer.outcome === "accepted") await this.accept(person, deviceId, answer);
     else if (person.status === "pending") await this.clearFace(person); // nothing of the face is kept without consent
     log(`people.${answer.outcome}`, { deviceId, personId: person.id });
     this.fleet.announce({ type: "people.update", deviceId, personId: person.id, outcome: answer.outcome, message: answer.message });
@@ -202,6 +208,30 @@ export class PeopleService {
     }
     log("people.removed", { actor, personId });
     this.syncAll(knownBy);
+  }
+
+  /** The person's own choice to have devices show their card, see profile requests. */
+  async setCardOnRobots(personId: string, showsCardOnRobots: boolean): Promise<void> {
+    const person = this.require(personId);
+    if (showsCardOnRobots && person.status !== "enrolled") {
+      throw new HttpError(400, "invalid_command", "Robots only show people whose face they know");
+    }
+    person.showsCardOnRobots = showsCardOnRobots;
+    await this.collection.put(person.id, person);
+    log("people.card_on_robots", { personId, showsCardOnRobots });
+    this.syncAll(person.deviceIds);
+  }
+
+  /**
+   * The picture a person chose to be shown by, null to remove it. It is not tied to the face: the
+   * pictures the face was learned from are never shown, and this one stays when the face is removed.
+   */
+  async setDisplayPhoto(personId: string, photo: string | null): Promise<void> {
+    const person = this.require(personId);
+    person.displayPhoto = photo ?? undefined;
+    await this.collection.put(person.id, person);
+    log("people.display_photo", { personId, isSet: photo !== null });
+    this.syncAll(person.deviceIds);
   }
 
   /** Removes the face everywhere and keeps the profile. */
@@ -226,13 +256,43 @@ export class PeopleService {
       .map((person) => this.view(person))
       .map(({ id, name, role, expiresAt }) => ({ personId: id, name, role, expiresAt: expiresAt! }));
     this.fleet.sendToDevice(deviceId, { type: "people.sync", payload: { people, recognises: this.faces.isRecognising } });
+    this.sendCards(deviceId);
+  }
+
+  /** Sends the cards again: a department or clearance may have been renamed, closed or taken away. */
+  syncEveryDevice(): void {
+    this.syncAll([...new Set(this.people.flatMap((person) => person.deviceIds))]);
+  }
+
+  private sendCards(deviceId: string): void {
+    const shown = this.people.filter(
+      (person) => this.isKnownBy(person, deviceId) && (person.showsCardOnRobots || person.cardConsentDeviceIds?.includes(deviceId)),
+    );
+    for (const person of shown) {
+      const openDepartments = person.departmentIds.filter((id) => this.departments.isOpenDepartment(id));
+      this.fleet.sendToDevice(deviceId, {
+        type: "people.card",
+        payload: {
+          personId: person.id,
+          photo: person.displayPhoto ?? person.photo, // the face picture is only the default
+          title: person.title?.slice(0, 64) || undefined,
+          departments: openDepartments.flatMap((id) => this.departments.departmentLabel(id) ?? []).slice(0, MAX_CARD_ENTRIES).map(cardText),
+          clearances: (this.view(person).clearances ?? []).slice(0, MAX_CARD_ENTRIES).map(({ code, name, color, site }) => ({
+            code: cardText(code),
+            name: cardText(name),
+            color,
+            ...(site ? { site: cardText(site) } : {}),
+          })),
+        },
+      });
+    }
   }
 
   private syncAll(deviceIds: string[]): void {
     deviceIds.forEach((deviceId) => this.sync(deviceId));
   }
 
-  private async accept(person: Stored, deviceId: string, photo: string | undefined): Promise<void> {
+  private async accept(person: Stored, deviceId: string, { photo, showsCard }: Enrolment): Promise<void> {
     const consentedAt = new Date(this.now());
     const expiresAt = new Date(consentedAt);
     expiresAt.setUTCMonth(expiresAt.getUTCMonth() + CONSENT_MONTHS);
@@ -241,6 +301,8 @@ export class PeopleService {
     person.expiresAt = expiresAt.toISOString();
     person.photo = photo ?? person.photo;
     if (!person.deviceIds.includes(deviceId)) person.deviceIds.push(deviceId);
+    const otherCardDevices = (person.cardConsentDeviceIds ?? []).filter((id) => id !== deviceId);
+    person.cardConsentDeviceIds = showsCard ? [...otherCardDevices, deviceId] : otherCardDevices;
     await this.collection.put(person.id, person);
     await this.faces.keep(deviceId, person.id);
     this.enrolledListeners.forEach((listener) => listener(person.id));
@@ -280,8 +342,9 @@ export class PeopleService {
     const hasServerFace = this.faces.isRecognising && person.status === "enrolled" ? this.faces.of(person.id) !== undefined : undefined;
     const managerName = this.people.find((candidate) => candidate.id === person.managerId)?.name;
     const clearances = this.clearancesOf(person, account?.role);
+    const { cardConsentDeviceIds: _cardDevices, ...profile } = person;
     return {
-      ...person,
+      ...profile,
       ...(clearances.length ? { clearances } : {}),
       ...(account?.role === "admin" ? { isAdminAccount: true } : {}),
       departments: person.departmentIds.flatMap((id) => this.departments.departmentLabel(id) ?? []),
@@ -313,11 +376,16 @@ export class PeopleService {
 
   private async clearFace(person: Stored): Promise<void> {
     const knownBy = person.deviceIds;
-    Object.assign(person, NO_FACE, { status: "profile", deviceIds: [] });
+    Object.assign(person, NO_FACE, { status: "profile", deviceIds: [], cardConsentDeviceIds: [], showsCardOnRobots: false });
     await this.collection.put(person.id, person);
     await this.faces.forget(person.id);
     this.syncAll(knownBy);
   }
+}
+
+/** As long as a card takes. */
+function cardText(text: string): string {
+  return text.slice(0, MAX_CARD_ENTRY_CHARS);
 }
 
 /** Brings an entry written by an earlier version to the present shape. Department names become departments. */
