@@ -35,11 +35,14 @@ import { ProfileRequests } from "./people/profileRequests.js";
 import { PhoneService } from "./phone/phoneService.js";
 import { FaceTemplates } from "./recognition/faceTemplates.js";
 import { httpFaceFinder } from "./recognition/finder.js";
+import { HearingService } from "./hearing/hearingService.js";
+import { httpTranscriber } from "./hearing/transcriber.js";
 import { RecognitionService } from "./recognition/recognitionService.js";
 
 const MAX_DEVICE_FRAME_BYTES = 64 * 1024;
 const MAX_CONSOLE_FRAME_BYTES = 16 * 1024;
 const PEOPLE_PURGE_INTERVAL_MS = 60_000;
+const IDLE_EARS_CHECK_MS = 30_000;
 
 /** Builds every part of the server without listening, so tests can start it on any port. */
 export async function createRuntime(config: Config, database: Database) {
@@ -99,10 +102,25 @@ export async function createRuntime(config: Config, database: Database) {
   const temporaryPasswords = await accounts.synchronize(localUsers);
   const sessions = new SessionService(await loadOrCreateSessionSecret(database), config.sessionTtlHours);
 
+  // Watching is what makes a robot send its sound and shows the people near it that it is on.
+  const hearing = new HearingService(config.voiceUrl ? httpTranscriber(config.voiceUrl) : null, (deviceId, aiId, isOn) => {
+    const watcher = `ai-listen:${aiId}`;
+    const name = apiKeys.list().find((key) => key.id === aiId)?.name ?? aiId;
+    if (isOn) fleet.watchVideo(deviceId, watcher, name, `AI ${name}`);
+    else fleet.unwatchVideo(deviceId, watcher);
+    cameras.setListening(deviceId, isOn);
+  });
+  cameras.deliverTo(
+    (deviceId, data) => hearing.onAudio(deviceId, data),
+    finder ? (deviceId, data) => recognition.onCameraFrame(deviceId, data) : undefined,
+  );
+  const idleEars = setInterval(() => hearing.dropIdle(), IDLE_EARS_CHECK_MS).unref();
+
   const aiSessions = new AiSessions();
   const grabber = new StillGrabber((deviceId, jpeg) => aiSessions.putFrame(deviceId, jpeg));
   fleet.subscribe((message) => {
     grabber.onMessage(message);
+    if (message.type === "audio.frame") hearing.onAudio(message.deviceId, message.data);
     if (message.type === "people.seen" && message.faces) aiSessions.putMarks(message.deviceId, message.faces);
   });
 
@@ -121,6 +139,7 @@ export async function createRuntime(config: Config, database: Database) {
         alerts: (role) => alerts.list(role),
         doors,
         grabber,
+        hearing,
       },
       personPhoto: (user, personId) => {
         const person = clearance.redactPeople(user, people.list()).find((candidate) => candidate.id === personId);
@@ -159,7 +178,10 @@ export async function createRuntime(config: Config, database: Database) {
   const purge = setInterval(() => {
     Promise.all([people.purge(), profileRequests.purge()]).catch((error: unknown) => log("database.error", { cause: String(error) }));
   }, PEOPLE_PURGE_INTERVAL_MS).unref();
-  server.on("close", () => clearInterval(purge));
+  server.on("close", () => {
+    clearInterval(purge);
+    clearInterval(idleEars);
+  });
   attachDeviceGateway({ wss: deviceWss, registry, fleet, people, recognition, serverPrivateKey: identity.privateKey, trustProxyHops: config.trustProxyHops, handshakesPerMinute: config.handshakesPerMinute });
 
   server.on("upgrade", (request, socket, head) => {
@@ -170,7 +192,7 @@ export async function createRuntime(config: Config, database: Database) {
   });
 
   return {
-    server, sessions, registry, fleet, identity, aiSessions,
+    server, sessions, registry, fleet, identity, aiSessions, hearing,
     temporaryPasswords, importedDevices, ignoredDefaultGroups: groups.missingDefaults(defaultGroups),
   };
 }

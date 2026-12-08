@@ -72,6 +72,8 @@ export class ShellMenus {
       await this.deps.doors.override(door.id, state, keyPrincipal(this.key));
     } finally {
       this.showDoors();
+      // A door list left open shows states, which a typed command would otherwise leave out of date.
+      if (this.session.ui.menu?.name === "doors") this.session.ui.menu = this.build("doors");
     }
     this.deps.sessions.warn(aiIdOf(this.key), "System override", `${door.name} ${state === "open" ? "opened" : "locked"}`);
     return [`${door.name} is now ${state}`];

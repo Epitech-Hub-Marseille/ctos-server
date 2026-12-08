@@ -18,7 +18,7 @@ const ENROLMENT_WINDOW_MS = 5 * 60_000;
 
 const MAX_PROFILES = 2000;
 const ROLE_OF_ACCOUNT: Record<Role, PersonRole> = { admin: "admin", operator: "operator", viewer: "normal" };
-const NO_FACE = { consentedAt: undefined, expiresAt: undefined, askedAt: undefined, photo: undefined };
+const NO_FACE = { consentedAt: undefined, expiresAt: undefined, askedAt: undefined, photo: undefined, coversCameras: undefined };
 
 /** What profiles need to know about departments. */
 export interface Departments {
@@ -115,6 +115,11 @@ export class PeopleService {
   isAsking(deviceId: string, personId: string): boolean {
     const asked = this.asking.get(deviceId);
     return asked?.personId === personId && this.now() <= asked.until;
+  }
+
+  /** The people fixed cameras may recognise: those who accepted a consent text that says so. */
+  enrolledForCameras(): string[] {
+    return this.people.filter((person) => person.coversCameras && person.status === "enrolled" && !this.isOver(person)).map((person) => person.id);
   }
 
   async create(profile: PersonProfile, actor: string): Promise<Person> {
@@ -222,6 +227,17 @@ export class PeopleService {
     this.syncAll(person.deviceIds);
   }
 
+  /** The person's own choice to be recognised by fixed cameras, see profile requests. */
+  async setCameraRecognition(personId: string, allow: boolean): Promise<void> {
+    const person = this.require(personId);
+    if (allow && (person.status !== "enrolled" || !this.faces.of(personId))) {
+      throw new HttpError(400, "invalid_command", "Cameras recognise with the face kept by the server: enrol on a robot first");
+    }
+    person.coversCameras = allow;
+    await this.collection.put(person.id, person);
+    log("people.camera_recognition", { personId, allow });
+  }
+
   /**
    * The picture a person chose to be shown by, null to remove it. It is not tied to the face: the
    * pictures the face was learned from are never shown, and this one stays when the face is removed.
@@ -292,7 +308,7 @@ export class PeopleService {
     deviceIds.forEach((deviceId) => this.sync(deviceId));
   }
 
-  private async accept(person: Stored, deviceId: string, { photo, showsCard }: Enrolment): Promise<void> {
+  private async accept(person: Stored, deviceId: string, { photo, showsCard, coversCameras }: Enrolment): Promise<void> {
     const consentedAt = new Date(this.now());
     const expiresAt = new Date(consentedAt);
     expiresAt.setUTCMonth(expiresAt.getUTCMonth() + CONSENT_MONTHS);
@@ -300,6 +316,8 @@ export class PeopleService {
     person.consentedAt = consentedAt.toISOString();
     person.expiresAt = expiresAt.toISOString();
     person.photo = photo ?? person.photo;
+    // A device with an older consent text leaves the question open, the console then asks it.
+    person.coversCameras = coversCameras ? true : undefined;
     if (!person.deviceIds.includes(deviceId)) person.deviceIds.push(deviceId);
     const otherCardDevices = (person.cardConsentDeviceIds ?? []).filter((id) => id !== deviceId);
     person.cardConsentDeviceIds = showsCard ? [...otherCardDevices, deviceId] : otherCardDevices;

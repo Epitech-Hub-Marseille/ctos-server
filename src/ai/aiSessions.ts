@@ -47,6 +47,8 @@ export interface AiUiState {
   menu?: AiMenu;
   /** The thing being done now, shown in the status block. */
   activity?: { kind: string; title: string; detail: string; at: string };
+  /** When each kind of activity was last used, so the view shows only those used lately. */
+  used?: Record<string, string>;
   warning?: { title: string; text: string; at: string };
   scan?: { rows: { label: string; value: string }[]; at: string };
   zoom?: { deviceId: string; level: number; at: string };
@@ -110,7 +112,10 @@ export class AiSessions {
 
   /** Sets what the AI is doing now. */
   act(aiId: string, kind: string, title: string, detail: string): void {
-    this.session(aiId).ui.activity = { kind, title, detail, at: new Date(this.now()).toISOString() };
+    const at = new Date(this.now()).toISOString();
+    const ui = this.session(aiId).ui;
+    ui.activity = { kind, title, detail, at };
+    ui.used = { ...ui.used, [kind]: at };
   }
 
   warn(aiId: string, title: string, text: string): void {

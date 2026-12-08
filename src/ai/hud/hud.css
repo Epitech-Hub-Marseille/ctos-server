@@ -99,3 +99,11 @@ html, body { margin: 0; height: 100%; background: #000; color: var(--cyan); over
 .zoomframe span { font-size: 3vmin; color: #fff; background: var(--panel); padding: 0.4vmin 1.4vmin; }
 .menu, .scan, .doors, .warning, .zoomframe { display: none; }
 .bare .menu, .bare .side, .bare .warning, .bare .zoomframe { display: none !important; }
+
+.voice { left: 3vmin; bottom: 9vmin; width: 36vmin; }
+.voice h2 { margin: 0; font-size: 2.6vmin; color: #fff; text-transform: uppercase; }
+.voice ol { list-style: none; margin: 0.8vmin 0; padding: 0; max-height: 18vh; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.voice li { font-size: 1.7vmin; line-height: 1.3; margin-bottom: 0.4vmin; text-transform: uppercase; color: var(--cyan); }
+.voice li:last-child { color: var(--warm); }
+.voice canvas { display: block; width: 100%; height: 7vmin; border-left: 2px solid var(--cyan); border-right: 2px solid var(--warm); }
+.bare .voice { display: none; }

@@ -1008,7 +1008,29 @@ describe("AI shell", () => {
 
     await admin("/clearance/grants", { levelId: level.id, subject: "api_key", subjectId: ai.id });
     expect((await ai.shell('door open "Server room"')).lines).toEqual(["Server room is now open"]);
+    await ai.shell("menu doors");
+    await ai.shell('door lock "Server room"');
+    expect(runtime.aiSessions.session(ai.id).ui.menu?.items[0]?.tag).toBe("LOCKED");
+    await ai.shell('door open "Server room"');
     expect((await ai.shell("scan")).lines).toContain("Doors open: 1 / 1");
+    expect(Object.keys(runtime.aiSessions.session(ai.id).ui.used ?? {})).toEqual(["override", "scan"]);
+    await ai.shell("exit");
+    expect(runtime.aiSessions.session(ai.id).ui.menu).toBeUndefined();
+  });
+
+  it("lets_nobody_agree_to_cameras_without_a_face_on_the_server", async () => {
+    const answer = await api("/me/profile/camera-recognition", tokens.admin, { method: "PUT", body: JSON.stringify({ allow: true }) });
+    expect([400, 404]).toContain(answer.status);
+  });
+
+  it("lets_an_ai_listen_only_with_the_scope_for_it", async () => {
+    const without = await makeAi();
+    const refused = await without.shell("listen on");
+    expect(refused.lines[0]).toContain("devices:listen");
+    expect((await without.ai("/transcript")).status).toBe(403);
+
+    const hearer = await makeAi({ scopes: ["ai:shell", "devices:read", "devices:listen"] });
+    expect(await (await hearer.ai("/transcript")).json()).toEqual({ listening: [], lines: [] });
   });
 
   it("adds_an_rtsp_camera_as_a_device_that_never_shows_its_password", async () => {

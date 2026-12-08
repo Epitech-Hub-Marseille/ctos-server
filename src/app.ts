@@ -464,6 +464,11 @@ export function createApp(deps: AppDependencies) {
     await deps.profileRequests.setOwnCardOnRobots(user(res), show);
     res.sendStatus(204);
   }));
+  api.put("/me/profile/camera-recognition", guard("viewer"), asyncHandler(async (req, res) => {
+    const { allow } = z.object({ allow: z.boolean() }).parse(req.body);
+    await deps.profileRequests.setOwnCameraRecognition(user(res), allow);
+    res.sendStatus(204);
+  }));
   api.put("/me/profile/display-photo", guard("viewer"), asyncHandler(async (req, res) => {
     const { photo } = z.object({ photo: photoSchema }).parse(req.body);
     await deps.profileRequests.setOwnDisplayPhoto(user(res), photo);
@@ -567,7 +572,7 @@ export function createApp(deps: AppDependencies) {
   }));
   api.post("/admin/api-keys/:keyId/revoke", guard("admin"), asyncHandler(async (req, res) => {
     const key = await deps.apiKeys.revoke(String(req.params.keyId));
-    closeAllCameras(key.id, { fleet: deps.fleet, sessions: deps.ai.sessions, grabber: deps.ai.grabber });
+    closeAllCameras(key.id, { fleet: deps.fleet, sessions: deps.ai.sessions, grabber: deps.ai.grabber, hearing: deps.ai.shell.hearing });
     log("apikey.revoked", { actor: user(res).username, keyId: key.id, name: key.name });
     res.json(key);
   }));

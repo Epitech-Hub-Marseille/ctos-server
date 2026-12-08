@@ -20,6 +20,10 @@ const ZOOM: ActionSpec = {
 };
 const STOP: ActionSpec = { name: "stop", label: "Stop", description: "Stop turning", mode: "direct", params: [] };
 /** Same name and parameters as the neck of a robot, so the head controls of the console turn the camera. */
+const RECOGNITION: ActionSpec = {
+  name: "recognition_view", label: "Facial recognition", description: "Recognise the faces in the picture while somebody watches", mode: "direct",
+  params: [{ name: "mode", type: "enum", required: true, description: "on or off", options: ["on", "off"] }],
+};
 const HEAD: ActionSpec = {
   name: "head", label: "Pan and tilt", description: "Turn the camera, send repeatedly", mode: "direct",
   params: [
@@ -28,7 +32,20 @@ const HEAD: ActionSpec = {
   ],
 };
 
-export const cameraActions = (canTurn: boolean): ActionSpec[] => (canTurn ? [HEAD, ZOOM, STOP] : [ZOOM, STOP]);
+export const cameraActions = (canTurn: boolean, canRecognise = false): ActionSpec[] =>
+  [...(canTurn ? [HEAD] : []), ZOOM, STOP, ...(canRecognise ? [RECOGNITION] : [])];
+
+/** What a camera gives out: pictures while watched, and its sound while somebody listens. */
+export interface CameraOutput {
+  onJpeg: (data: string) => void;
+  /** Given the pictures too while recognition is on. */
+  onFaceFrame?: (data: string) => void;
+  /** 16 bit mono PCM at 16 kHz, base64. */
+  onAudio?: (data: string) => void;
+}
+
+/** 100 ms of sound, the size of the pieces a robot sends. */
+const AUDIO_PIECE_BYTES = 3200;
 
 type Spawn = (command: string, args: string[]) => ChildProcessWithoutNullStreams;
 
@@ -57,13 +74,20 @@ export class RtspConnection implements DeviceConnection {
   private turnTimer?: NodeJS.Timeout;
   private isWanted = false;
   private zoom = 1;
+  private isRecognising = false;
+  private ear?: ChildProcessWithoutNullStreams;
+  private earRestart?: NodeJS.Timeout;
 
   constructor(
     private readonly source: RtspSource,
-    private readonly onJpeg: (data: string) => void,
+    private readonly output: CameraOutput,
     private readonly ptz?: OnvifPtz,
     private readonly launch: Spawn = (command, args) => spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] }),
   ) {}
+
+  get canTurn(): boolean {
+    return this.ptz !== undefined;
+  }
 
   setVideo(streaming: boolean): boolean {
     this.isWanted = streaming;
@@ -76,6 +100,7 @@ export class RtspConnection implements DeviceConnection {
     if (action === "zoom") this.setZoom(Number(params.level));
     if (action === "head") this.turn(Number(params.yawSpeed) / MAX_HEAD_SPEED, Number(params.pitchSpeed) / MAX_HEAD_SPEED);
     if (action === "stop") this.turn(0, 0);
+    if (action === "recognition_view") this.isRecognising = params.mode === "on";
     return true;
   }
 
@@ -83,6 +108,47 @@ export class RtspConnection implements DeviceConnection {
     this.isWanted = false;
     clearTimeout(this.turnTimer);
     this.stopStream();
+    this.setListening(false);
+  }
+
+  /** Reads the sound of the stream in a process of its own, so a camera without a microphone keeps its picture. */
+  setListening(isListening: boolean): void {
+    clearTimeout(this.earRestart);
+    const ear = this.ear;
+    this.ear = undefined;
+    ear?.kill("SIGKILL");
+    if (isListening) this.startEar();
+  }
+
+  private deliver(jpeg: string): void {
+    this.output.onJpeg(jpeg);
+    if (this.isRecognising) this.output.onFaceFrame?.(jpeg);
+  }
+
+  private startEar(): void {
+    const ear = this.launch("ffmpeg", [
+      "-loglevel", "error",
+      "-rtsp_transport", "tcp", "-i", streamUrl(this.source),
+      "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1",
+    ]);
+    this.ear = ear;
+    let pending = Buffer.alloc(0);
+    ear.stdout.on("data", (chunk: Buffer) => {
+      pending = Buffer.concat([pending, chunk]);
+      for (; pending.length >= AUDIO_PIECE_BYTES; pending = pending.subarray(AUDIO_PIECE_BYTES)) {
+        this.output.onAudio?.(pending.subarray(0, AUDIO_PIECE_BYTES).toString("base64"));
+      }
+    });
+    ear.stderr.on("data", () => undefined);
+    ear.stdin.on("error", () => undefined);
+    const ended = () => {
+      if (this.ear !== ear) return; // stopped on purpose
+      log("camera.sound_failed", { deviceId: this.source.deviceId });
+      this.ear = undefined;
+      this.earRestart = setTimeout(() => this.startEar(), RESTART_AFTER_MS);
+    };
+    ear.on("error", ended);
+    ear.on("close", ended);
   }
 
   // A camera has no screen, speaker or controller to tell.
@@ -123,7 +189,7 @@ export class RtspConnection implements DeviceConnection {
       pending = Buffer.concat([pending, chunk]);
       for (let end = pending.indexOf(JPEG_END); end >= 0; end = pending.indexOf(JPEG_END)) {
         const start = pending.indexOf(JPEG_START);
-        if (start >= 0 && start < end) this.onJpeg(pending.subarray(start, end + JPEG_END.length).toString("base64"));
+        if (start >= 0 && start < end) this.deliver(pending.subarray(start, end + JPEG_END.length).toString("base64"));
         pending = pending.subarray(end + JPEG_END.length);
       }
     });

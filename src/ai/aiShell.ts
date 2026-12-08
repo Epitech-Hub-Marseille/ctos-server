@@ -6,6 +6,7 @@ import { faceLines, describeFaces } from "./aiFaces.js";
 import { MAX_CAMERAS_PER_AI, aiIdOf, type AiSessions } from "./aiSessions.js";
 import { ShellMenus } from "./shellMenus.js";
 import { readParams, splitWords } from "./shellWords.js";
+import type { HearingService } from "../hearing/hearingService.js";
 import type { DoorService } from "../doors/doorService.js";
 import type { StillGrabber } from "./stillGrabber.js";
 
@@ -25,6 +26,7 @@ export interface ShellDependencies {
   doors: Pick<DoorService, "list" | "canOverride" | "override">;
   sessions: AiSessions;
   grabber: StillGrabber;
+  hearing: HearingService;
   waitMs?: number;
   pollMs?: number;
 }
@@ -48,6 +50,8 @@ const HELP = [
   "  status [device]              what the device reports",
   "  actions [device]             the actions it accepts, with their parameters",
   "  camera on|off [device]       watch the camera and recognise faces, pictures appear in the visual shell",
+  "  listen on|off [device]       hear what is said near the device, as text",
+  "  transcript [n]               the last things heard",
   "  faces [device]               who is in view, restricted when your access level does not allow the profile",
   "  menu [name]                  open a menu: main, devices, cameras, doors, actions",
   "  list                         the open menu again",
@@ -98,6 +102,8 @@ export class AiShell {
       actions: (words) => this.actions(words),
       camera: (words) => this.camera(words),
       faces: (words) => this.faces(words),
+      listen: (words) => this.listen(words),
+      transcript: (words) => this.transcript(words),
       do: (words) => this.act(words),
       say: (words) => this.say(words),
       talk: (words) => this.say(words),
@@ -124,6 +130,7 @@ export class AiShell {
   /** Runs one line. Everything that is typed and answered is kept for the humans who watch. */
   async run(line: string): Promise<ShellResult> {
     this.deps.sessions.record(this.aiId, "in", line);
+    this.deps.hearing.touch(this.aiId);
     let lines: string[];
     let ok = true;
     try {
@@ -200,6 +207,7 @@ export class AiShell {
   private close([name]: string[]): string[] {
     const device = this.deviceOf(name);
     this.closeCamera(device.id);
+    this.deps.hearing.stop(device.id, this.aiId);
     this.session.opened.delete(device.id);
     if (this.session.current === device.id) this.session.current = [...this.session.opened].at(-1);
     return [`Closed ${device.name}`];
@@ -258,6 +266,31 @@ export class AiShell {
     } catch {
       return false; // the device went away, the camera view works without faces
     }
+  }
+
+  /** Words of people near a device are more than its picture, so listening has a scope of its own. */
+  private listen([mode, name]: string[]): string[] {
+    requireScope(this.key, "devices:listen");
+    if (mode !== "on" && mode !== "off") throw new HttpError(400, "invalid_command", "listen on|off [device]");
+    const device = this.deviceOf(name);
+    if (mode === "off") {
+      this.deps.hearing.stop(device.id, this.aiId);
+      return [`Stopped listening to ${device.name}`];
+    }
+    if (!this.deps.hearing.canTranscribe) throw new HttpError(503, "invalid_command", "Transcription is not set up on this server");
+    const capabilities = this.deps.fleet.capabilities(device.id);
+    if (!capabilities?.audio && capabilities?.protocol !== "rtsp") throw new HttpError(400, "invalid_command", `${device.name} has no microphone`);
+    this.deps.hearing.listen(device.id, this.aiId);
+    this.deps.sessions.act(this.aiId, "listen", "Listening", device.name);
+    return [`Listening to ${device.name}, transcript shows what is said`];
+  }
+
+  private transcript([count]: string[]): string[] {
+    requireScope(this.key, "devices:listen");
+    if (this.deps.hearing.listenedBy(this.aiId).length === 0) throw new HttpError(400, "invalid_command", "Start listening first: listen on");
+    const lines = this.deps.hearing.heardBy(this.aiId).slice(-(Number(count) || DEFAULT_LOG_LINES));
+    if (lines.length === 0) return ["Nothing heard yet"];
+    return lines.map((line) => `${line.at}  ${this.deps.fleet.getDevice(line.deviceId)?.name ?? line.deviceId}: ${line.text}`);
   }
 
   /** Who is in view, as this key may know them. */
@@ -358,7 +391,8 @@ export class AiShell {
 }
 
 /** For a key that was revoked: its cameras stop at once, whatever it had open. */
-export function closeAllCameras(aiId: string, deps: Pick<ShellDependencies, "fleet" | "sessions" | "grabber">): void {
+export function closeAllCameras(aiId: string, deps: Pick<ShellDependencies, "fleet" | "sessions" | "grabber" | "hearing">): void {
+  deps.hearing.stopAll(aiId);
   const session = deps.sessions.session(aiId);
   for (const deviceId of [...session.cameras]) {
     session.cameras.delete(deviceId);

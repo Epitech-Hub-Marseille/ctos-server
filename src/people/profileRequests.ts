@@ -66,6 +66,10 @@ export class ProfileRequests {
     await this.people.setCardOnRobots(this.requireOwn(user).id, showsCardOnRobots);
   }
 
+  async setOwnCameraRecognition(user: SessionUser, allow: boolean): Promise<void> {
+    await this.people.setCameraRecognition(this.requireOwn(user).id, allow);
+  }
+
   async setOwnDisplayPhoto(user: SessionUser, photo: string | null): Promise<void> {
     await this.people.setDisplayPhoto(this.requireOwn(user).id, photo);
   }

@@ -21,7 +21,7 @@ describe("RtspConnection", () => {
     const launched: string[][] = [];
     const frames: string[] = [];
     const process = fakeProcess();
-    const connection = new RtspConnection(source, (data) => frames.push(data), undefined, (_command, args) => { launched.push(args); return process as never; });
+    const connection = new RtspConnection(source, { onJpeg: (data) => frames.push(data) }, undefined, (_command, args) => { launched.push(args); return process as never; });
     expect(launched).toHaveLength(0);
 
     connection.setVideo(true);
@@ -33,6 +33,39 @@ describe("RtspConnection", () => {
     expect(frames).toEqual([Buffer.from([0xff, 0xd8, 1, 0xff, 0xd9]).toString("base64")]);
     expect(launched).toHaveLength(2);
     expect(launched[1]!.join(" ")).toContain("crop=iw/2:ih/2");
+  });
+});
+
+describe("RtspConnection recognition and sound", () => {
+  const fakeProcess = () => Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
+  const jpeg = Buffer.from([0xff, 0xd8, 1, 0xff, 0xd9]);
+
+  it("gives_pictures_to_the_recogniser_only_while_recognition_is_on", async () => {
+    const faceFrames: string[] = [];
+    const process = fakeProcess();
+    const connection = new RtspConnection(source, { onJpeg: () => undefined, onFaceFrame: (data) => faceFrames.push(data) }, undefined, () => process as never);
+    connection.setVideo(true);
+    for (const mode of ["off", "on", "off"]) {
+      connection.sendCommand({ action: "recognition_view", params: { mode } });
+      process.stdout.write(jpeg);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(faceFrames).toHaveLength(1);
+    connection.close();
+  });
+
+  it("reads_the_sound_in_pieces_of_a_tenth_of_a_second_while_somebody_listens", async () => {
+    const pieces: string[] = [];
+    const launched: string[][] = [];
+    const process = fakeProcess();
+    const connection = new RtspConnection(source, { onJpeg: () => undefined, onAudio: (data) => pieces.push(data) }, undefined,
+      (_command, args) => { launched.push(args); return process as never; });
+    connection.setListening(true);
+    process.stdout.write(Buffer.alloc(7000));
+    await new Promise((resolve) => setImmediate(resolve));
+    connection.setListening(false);
+    expect(launched[0]).toContain("-vn");
+    expect(pieces.map((piece) => Buffer.from(piece, "base64").length)).toEqual([3200, 3200]);
   });
 });
 

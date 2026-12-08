@@ -19,6 +19,11 @@ const MAINS_BATTERY_PERCENT = 100;
  * since the camera needs them back, and no route returns them.
  */
 export class RtspCameras {
+  private readonly connections = new Map<string, RtspConnection>();
+  /** Set once recognition and hearing exist, which are built after the cameras are loaded. */
+  private onFaceFrame?: (deviceId: string, data: string) => void;
+  private onAudio?: (deviceId: string, data: string) => void;
+
   private constructor(
     private readonly store: Collection<RtspCamera>,
     private readonly registry: DeviceRegistry,
@@ -29,6 +34,21 @@ export class RtspCameras {
     const cameras = new RtspCameras(database.collection<RtspCamera>("rtsp_cameras"), registry, fleet);
     for (const camera of await cameras.store.all()) cameras.connect(camera);
     return cameras;
+  }
+
+  /** Where the pictures to recognise and the sound of the cameras go. Without a recogniser they offer no recognition. */
+  deliverTo(onAudio: (deviceId: string, data: string) => void, onFaceFrame?: (deviceId: string, data: string) => void): void {
+    this.onAudio = onAudio;
+    this.onFaceFrame = onFaceFrame;
+    for (const [deviceId, connection] of this.connections) this.describe(deviceId, connection.canTurn);
+  }
+
+  has(deviceId: string): boolean {
+    return this.connections.has(deviceId);
+  }
+
+  setListening(deviceId: string, isListening: boolean): void {
+    this.connections.get(deviceId)?.setListening(isListening);
   }
 
   async add(request: RtspCameraRequest): Promise<Device> {
@@ -44,19 +64,31 @@ export class RtspCameras {
   /** Forgets the credentials of a revoked device. Harmless for a device that is no camera. */
   async remove(deviceId: string): Promise<void> {
     await this.store.delete(deviceId);
+    this.connections.get(deviceId)?.close();
+    this.connections.delete(deviceId);
+  }
+
+  private describe(deviceId: string, canTurn: boolean): void {
+    this.fleet.onCapabilities(deviceId, {
+      protocol: "rtsp",
+      model: "RTSP camera",
+      actions: cameraActions(canTurn, this.onFaceFrame !== undefined),
+      video: { codec: "jpeg", width: CAMERA_WIDTH, height: CAMERA_HEIGHT, maxFps: CAMERA_FPS },
+    });
   }
 
   private connect(camera: RtspCamera): void {
     if (this.registry.get(camera.deviceId)?.status !== "active") return;
     const ptz = camera.onvifUrl ? new OnvifPtz({ url: camera.onvifUrl, username: camera.username, password: camera.password }) : undefined;
-    const connection = new RtspConnection(camera, (data) => this.fleet.onVideoFrame(camera.deviceId, { data }), ptz);
-    this.fleet.attach(camera.deviceId, connection);
-    this.fleet.onCapabilities(camera.deviceId, {
-      protocol: "rtsp",
-      model: "RTSP camera",
-      actions: cameraActions(Boolean(ptz)),
-      video: { codec: "jpeg", width: CAMERA_WIDTH, height: CAMERA_HEIGHT, maxFps: CAMERA_FPS },
-    });
+    const { deviceId } = camera;
+    const connection = new RtspConnection(camera, {
+      onJpeg: (data) => this.fleet.onVideoFrame(deviceId, { data }),
+      onFaceFrame: (data) => this.onFaceFrame?.(deviceId, data),
+      onAudio: (data) => this.onAudio?.(deviceId, data),
+    }, ptz);
+    this.connections.set(deviceId, connection);
+    this.fleet.attach(deviceId, connection);
+    this.describe(deviceId, connection.canTurn);
     this.fleet.onTelemetry(camera.deviceId, { batteryPercent: MAINS_BATTERY_PERCENT, metrics: { power: "mains" } });
   }
 }

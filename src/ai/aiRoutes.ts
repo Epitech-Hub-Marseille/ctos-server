@@ -14,6 +14,10 @@ const HUD_SCRIPT = readFileSync(new URL("./hud/hud.js", import.meta.url), "utf8"
 const HUD_STYLE = readFileSync(new URL("./hud/hud.css", import.meta.url), "utf8");
 const AI_ID = /^[0-9a-f-]{36}$/;
 const COMMAND_MAX_CHARS = 2000;
+/** Below the usual 30 s a proxy waits for an answer. */
+const MAX_TRANSCRIPT_WAIT_MS = 25_000;
+/** Lines of speech the visual shell shows. */
+const VIEW_VOICE_LINES = 6;
 
 export interface AiRouteDependencies {
   apiKeys: ApiKeyService;
@@ -102,6 +106,34 @@ export function aiRoutes(deps: AiRouteDependencies): express.Router {
     });
   });
 
+  /** The live transcript: answers as soon as something new was said, or empty after `waitMs`. */
+  router.get("/:aiId/transcript", asAi, (req, res: KeyResponse, next) => {
+    const key = res.locals.key;
+    if (!key.scopes.includes("devices:listen")) throw new HttpError(403, "forbidden", "This API key does not have the scope devices:listen");
+    const query = z.object({
+      after: z.coerce.number().int().min(0).default(0),
+      waitMs: z.coerce.number().int().min(0).max(MAX_TRANSCRIPT_WAIT_MS).default(0),
+    }).parse(req.query);
+    deps.shell.hearing.next(aiIdOf(key), query.after, query.waitMs).then((lines) => {
+      res.set("Cache-Control", "no-store").json({
+        listening: deps.shell.hearing.listenedBy(aiIdOf(key)),
+        lines: lines.map((line) => ({ ...line, device: deps.deviceName(line.deviceId) ?? line.deviceId })),
+      });
+    }, next);
+  });
+
+  /** What the view draws of the listening, undefined while the AI listens to nothing. */
+  const voiceOf = (aiId: string) => {
+    const devices = deps.shell.hearing.listenedBy(aiId);
+    const latest = devices.at(-1);
+    if (!latest) return undefined;
+    return {
+      device: deps.deviceName(latest) ?? latest,
+      levels: deps.shell.hearing.levelsOf(latest),
+      lines: deps.shell.hearing.heardBy(aiId).slice(-VIEW_VOICE_LINES).map((line) => line.text),
+    };
+  };
+
   const page = (mode: ViewMode): RequestHandler => (req, res, next) => {
     const aiId = String(req.params.aiId);
     const token = AI_ID.test(aiId) ? deps.views.redeem(String(req.query.ticket ?? ""), aiId, mode) : null;
@@ -118,6 +150,7 @@ export function aiRoutes(deps: AiRouteDependencies): express.Router {
     res.set("Cache-Control", "no-store").json({
       cameras: deps.sessions.framesOf(aiId).map((frame) => cameraEntry(key, frame)),
       ui: deps.sessions.session(aiId).ui,
+      voice: voiceOf(aiId),
     });
   });
 

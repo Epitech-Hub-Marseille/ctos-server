@@ -37,8 +37,8 @@
   var statusIcon = el("div", "icon", "◎");
   var statusBig = el("div", "big");
   var statusSmall = el("div", "small", "System activated");
-  // The kinds of thing the AI does, as a row of tiles. The one it is doing now is lit.
-  var ACTIVITY_TILES = { camera: "CAM", scan: "ENV", zoom: "ZOOM", voice: "VOX", command: "CMD", override: "KEY" };
+  // The kinds of thing the AI does, as tiles. A tile appears when used and goes again; the latest one is lit.
+  var ACTIVITY_TILES = { camera: "CAM", listen: "MIC", scan: "ENV", zoom: "ZOOM", voice: "VOX", command: "CMD", override: "KEY" };
   var tiles = el("div", "tiles");
   var tileOf = {};
   Object.keys(ACTIVITY_TILES).forEach(function (kind) {
@@ -374,7 +374,11 @@
     var warning = isRecent(ui.warning, WARNING_MS) ? ui.warning : null;
     var zoom = isRecent(ui.zoom, ZOOM_FRAME_MS) && ui.zoom.level > 1 ? ui.zoom : null;
     var activity = isRecent(ui.activity, ACTIVITY_MS) ? ui.activity : null;
-    Object.keys(tileOf).forEach(function (kind) { tileOf[kind].classList.toggle("on", Boolean(activity) && activity.kind === kind); });
+    var used = ui.used || {};
+    Object.keys(tileOf).forEach(function (kind) {
+      tileOf[kind].style.display = used[kind] && Date.now() - Date.parse(used[kind]) < ACTIVITY_MS ? "grid" : "none";
+      tileOf[kind].classList.toggle("on", Boolean(activity) && activity.kind === kind);
+    });
     if (activity) statusBig.textContent = activity.title;
     statusDetail.textContent = activity ? activity.detail : "";
 
@@ -408,9 +412,58 @@
     if (zoom) zoomFrame.appendChild(el("span", "", "x" + zoom.level));
   }
 
+  // What the AI hears: the loudness of the sound as two traces, and the words under them. Shown only while it listens.
+  var voicePanel = el("div", "panel voice");
+  var voiceTitle = el("h2", "", "Analyzing voice");
+  var voiceSource = el("div", "sub");
+  var voiceLines = el("ol");
+  var voiceTrace = document.createElement("canvas");
+  voiceTrace.width = 480;
+  voiceTrace.height = 96;
+  [voiceTitle, voiceSource, voiceLines, voiceTrace].forEach(function (node) { voicePanel.appendChild(node); });
+  voicePanel.style.display = "none";
+  app.appendChild(voicePanel);
+  var drawnLines = "";
+  // Loudness of ordinary speech, drawn at the full height of a trace.
+  var FULL_TRACE_LEVEL = 0.15;
+  var TRACE_POINTS = 64;
+
+  function drawTrace(levels, middle, color, flip) {
+    var context = voiceTrace.getContext("2d");
+    var step = voiceTrace.width / (TRACE_POINTS - 1);
+    context.strokeStyle = color;
+    context.lineWidth = 2;
+    context.beginPath();
+    for (var index = 0; index < TRACE_POINTS; index++) {
+      var level = levels[levels.length - TRACE_POINTS + index] || 0;
+      var height = Math.min(1, level / FULL_TRACE_LEVEL) * 22 * (index % 2 ? 1 : -1) * flip;
+      if (index === 0) context.moveTo(0, middle + height);
+      else context.lineTo(index * step, middle + height);
+    }
+    context.stroke();
+  }
+
+  function renderVoice(voice) {
+    voicePanel.style.display = voice ? "block" : "none";
+    if (!voice) return;
+    voiceSource.textContent = voice.device;
+    var signature = JSON.stringify(voice.lines);
+    if (signature !== drawnLines) {
+      drawnLines = signature;
+      voiceLines.textContent = "";
+      voice.lines.forEach(function (line) { voiceLines.appendChild(el("li", "", line)); });
+    }
+    voiceTrace.getContext("2d").clearRect(0, 0, voiceTrace.width, voiceTrace.height);
+    drawTrace(voice.levels, 24, "#f2e65c", 1);
+    drawTrace(voice.levels, 72, "#5fd8ff", -1);
+  }
+
   // The view follows the camera the AI chose, until the person watching picks another one.
   function followFocus() {
-    if (state.ui.focus && state.ui.focus !== state.followed) {
+    // A camera that was just turned on has no picture for some seconds, an RTSP one especially. Following it
+    // before then would fall back to the first camera and never come back to it.
+    var hasPicture = state.cameras.some(function (camera) { return camera.deviceId === state.ui.focus; });
+    if (hasPicture && state.ui.focus !== state.followed) {
       state.followed = state.ui.focus;
       state.selected = state.ui.focus;
     }
@@ -465,8 +518,8 @@
   // The next request waits for the answer to the last one, so a slow link lowers the rate instead of piling up requests.
   function pollFrames() {
     get("/view/frames")
-      .then(function (answer) { state.cameras = answer.cameras; state.ui = answer.ui || {}; followFocus(); })
-      .catch(function () { state.cameras = []; })
+      .then(function (answer) { state.cameras = answer.cameras; state.ui = answer.ui || {}; followFocus(); renderVoice(answer.voice); })
+      .catch(function () { state.cameras = []; renderVoice(null); })
       .then(function () { render(); setTimeout(pollFrames, FRAME_MS); });
   }
 
