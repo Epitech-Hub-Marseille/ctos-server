@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
-import type { Role, SessionUser } from "@ctos/contract";
+import { API_KEY_PREFIX, API_SCOPES, type ApiKey, type ApiScope, type Role, type SessionUser } from "@ctos/contract";
 import { fingerprint, photoSchema } from "@ctos/contract/link";
 import { z } from "zod";
 import type { AlertService } from "./alerts/alertService.js";
@@ -8,6 +8,7 @@ import { parseCommandRequest } from "./console/commandRequest.js";
 import { HttpError } from "./auth/errors.js";
 import type { EntraAuthenticator } from "./auth/entra.js";
 import { FailureTracker } from "./auth/failureTracker.js";
+import type { ApiKeyService } from "./auth/apiKeys.js";
 import type { GroupStore } from "./auth/groupStore.js";
 import type { LdapAuthenticator } from "./auth/ldap.js";
 import type { LocalAccounts } from "./auth/local.js";
@@ -28,6 +29,7 @@ import { LARGE_ORG_BODIES, organisationRoutes, resourceLinks } from "./org/route
 
 export interface AppDependencies {
   sessions: SessionService;
+  apiKeys: ApiKeyService;
   fleet: FleetService;
   registry: DeviceRegistry;
   groups: GroupStore;
@@ -52,6 +54,21 @@ export interface AppDependencies {
 }
 
 const ROLE_RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
+
+const MAX_KEY_DAYS = 365;
+const apiKeyRequest = z.object({
+  name: z.string().trim().min(1).max(64),
+  scopes: z.array(z.enum(API_SCOPES)).min(1),
+  deviceIds: z.array(z.string().min(1).max(64)).max(50).optional(),
+  actions: z.array(z.string().min(1).max(64)).max(50).optional(),
+  expiresInDays: z.number().int().min(1).max(MAX_KEY_DAYS),
+});
+
+/** Who a key acts as. No email, so the ctZNOS clearance filters treat it as somebody without clearance. */
+function keyPrincipal(key: ApiKey): SessionUser {
+  const canCommand = key.scopes.some((scope) => scope === "devices:command" || scope === "sounds:play" || scope === "devices:announce" || scope === "devices:screen");
+  return { username: `api-key:${key.name}`, displayName: `API key ${key.name}`, role: canCommand ? "operator" : "viewer", provider: "local" };
+}
 
 const groupGrantRequest = z.object({
   provider: z.enum(["ldap", "entra"]),
@@ -137,16 +154,49 @@ export function createApp(deps: AppDependencies) {
     });
   }
 
-  /** Checks the bearer session and the minimum role, and puts the user in res.locals. */
-  const guard = (minimum: Role): RequestHandler => async (req, res, next) => {
+  /**
+   * Checks the bearer session and the minimum role, and puts the user in res.locals. An API key is
+   * accepted only by a route that names the scope it needs: a route without one refuses every key, so
+   * a new route is closed to keys until somebody decides it is open (decision 0019).
+   */
+  const guard = (minimum: Role, scope?: ApiScope): RequestHandler => async (req, res, next) => {
     try {
       const header = req.headers.authorization ?? "";
-      const verified = header.startsWith("Bearer ") ? await deps.sessions.verify(header.slice(7)) : null;
+      const bearer = header.startsWith("Bearer ") ? header.slice(7) : "";
+      if (bearer.startsWith(API_KEY_PREFIX)) return await guardKey(bearer, scope, res, next);
+      const verified = bearer ? await deps.sessions.verify(bearer) : null;
       if (!verified) throw new HttpError(401, "unauthorized", "Missing, invalid or expired session, sign in again");
       if (ROLE_RANK[verified.role] < ROLE_RANK[minimum]) {
         throw new HttpError(403, "forbidden", `This needs the ${minimum} role`);
       }
       res.locals.user = verified;
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  async function guardKey(secret: string, scope: ApiScope | undefined, res: Response, next: NextFunction): Promise<void> {
+    const key = await deps.apiKeys.authenticate(secret);
+    if (!key) throw new HttpError(401, "unauthorized", "Unknown, revoked or ended API key");
+    if (!scope || !key.scopes.includes(scope)) throw new HttpError(403, "forbidden", "This API key may not do that");
+    res.locals.apiKey = key;
+    res.locals.user = keyPrincipal(key);
+    next();
+  }
+
+  /** The device ids a key is limited to, or null for a session and for a key without a limit. */
+  const limitOf = (res: Response): string[] | null => (res.locals.apiKey as ApiKey | undefined)?.deviceIds ?? null;
+
+  /** For the routes under a device: a session needs the viewer role, a key only has to be valid. Its scope is checked by the route. */
+  const anyCredential: RequestHandler = async (req, res, next) => {
+    try {
+      const header = req.headers.authorization ?? "";
+      const bearer = header.startsWith("Bearer ") ? header.slice(7) : "";
+      if (!bearer.startsWith(API_KEY_PREFIX)) return await guard("viewer")(req, res, next);
+      const key = await deps.apiKeys.authenticate(bearer);
+      if (!key) throw new HttpError(401, "unauthorized", "Unknown, revoked or ended API key");
+      res.locals.apiKeyLimit = key.deviceIds ?? null;
       next();
     } catch (error) {
       next(error);
@@ -261,41 +311,53 @@ export function createApp(deps: AppDependencies) {
     for (const record of deps.registry.list()) if (record.protocol) protocols.set(record.protocol, record.protocol);
     res.json([...protocols.keys()].map((id) => ({ id, name: id, description: `Protocol reported by enrolled devices` })));
   });
-  api.get("/devices", guard("viewer"), (_req, res) => void res.json(deps.fleet.listDevices()));
+  api.get("/devices", guard("viewer", "devices:read"), (_req, res) => {
+    const limit = limitOf(res);
+    res.json(deps.fleet.listDevices().filter((device) => !limit || limit.includes(device.id)));
+  });
 
-  api.use("/devices/:deviceId", guard("viewer"), (req, _res, next) => {
-    if (!deps.fleet.getDevice(String(req.params.deviceId))) return next(new HttpError(404, "not_found", `Unknown device "${req.params.deviceId}"`));
+  // Every route below this one has its own guard with the scope it needs, a key passes this one only
+  // to be checked again there. A device outside the limit of a key does not exist for it.
+  api.use("/devices/:deviceId", anyCredential, (req, res, next) => {
+    const deviceId = String(req.params.deviceId);
+    const limit = (res.locals.apiKeyLimit as string[] | null | undefined) ?? null;
+    if (!deps.fleet.getDevice(deviceId) || (limit && !limit.includes(deviceId))) {
+      return next(new HttpError(404, "not_found", `Unknown device "${deviceId}"`));
+    }
     next();
   });
-  api.get("/devices/:deviceId", (req, res) => void res.json(deps.fleet.getDevice(String(req.params.deviceId))));
-  api.get("/devices/:deviceId/capabilities", (req, res) => {
+  api.get("/devices/:deviceId", guard("viewer", "devices:read"), (req, res) => void res.json(deps.fleet.getDevice(String(req.params.deviceId))));
+  api.get("/devices/:deviceId/capabilities", guard("viewer", "devices:read"), (req, res) => {
     const capabilities = deps.fleet.capabilities(String(req.params.deviceId));
     if (!capabilities) throw new HttpError(404, "not_found", "The device has not reported its capabilities yet");
     res.json(capabilities);
   });
-  api.get("/devices/:deviceId/commands", (req, res) => void res.json(deps.fleet.commandsFor(String(req.params.deviceId))));
-  api.get("/devices/:deviceId/commands/:commandId", (req, res) => {
+  api.get("/devices/:deviceId/commands", guard("viewer", "devices:read"), (req, res) => void res.json(deps.fleet.commandsFor(String(req.params.deviceId))));
+  api.get("/devices/:deviceId/commands/:commandId", guard("viewer", "devices:read"), (req, res) => {
     const found = deps.fleet.commandsFor(String(req.params.deviceId)).find((record) => record.id === req.params.commandId);
     if (!found) throw new HttpError(404, "not_found", `Unknown command "${req.params.commandId}"`);
     res.json(found);
   });
-  api.post("/devices/:deviceId/commands", guard("operator"), (req, res) => {
-    const record = deps.fleet.submit(String(req.params.deviceId), parseCommandRequest(req.body), user(res));
+  api.post("/devices/:deviceId/commands", guard("operator", "devices:command"), (req, res) => {
+    const request = parseCommandRequest(req.body);
+    const allowed = (res.locals.apiKey as ApiKey | undefined)?.actions;
+    if (allowed && !allowed.includes(request.action)) throw new HttpError(403, "forbidden", `This API key may not send "${request.action}"`);
+    const record = deps.fleet.submit(String(req.params.deviceId), request, user(res));
     res.status(202).json(record);
   });
 
-  api.put("/devices/:deviceId/screen-image", guard("operator"), express.json({ limit: SCREEN_IMAGE_BODY_LIMIT }), (req, res) => {
+  api.put("/devices/:deviceId/screen-image", guard("operator", "devices:screen"), express.json({ limit: SCREEN_IMAGE_BODY_LIMIT }), (req, res) => {
     const { data } = screenImageRequest.parse(req.body);
     deps.fleet.showImage(String(req.params.deviceId), data, user(res));
     res.sendStatus(204);
   });
-  api.delete("/devices/:deviceId/screen-image", guard("operator"), (req, res) => {
+  api.delete("/devices/:deviceId/screen-image", guard("operator", "devices:screen"), (req, res) => {
     deps.fleet.clearImage(String(req.params.deviceId), user(res));
     res.sendStatus(204);
   });
 
   // Sound
-  api.get("/sounds", guard("viewer"), (_req, res) => void res.json(deps.sounds.list()));
+  api.get("/sounds", guard("viewer", "sounds:read"), (_req, res) => void res.json(deps.sounds.list()));
   api.post("/sounds", guard("operator"), express.json({ limit: SOUND_BODY_LIMIT }), asyncHandler(async (req, res) => {
     const sound = await deps.sounds.add(soundUpload.parse(req.body), user(res).username);
     log("sound.added", { actor: user(res).username, soundId: sound.id });
@@ -306,34 +368,36 @@ export function createApp(deps: AppDependencies) {
     log("sound.removed", { actor: user(res).username, soundId: String(req.params.soundId) });
     res.sendStatus(204);
   }));
-  api.post("/devices/:deviceId/sounds/:soundId/play", guard("operator"), asyncHandler(async (req, res) => {
+  api.post("/devices/:deviceId/sounds/:soundId/play", guard("operator", "sounds:play"), asyncHandler(async (req, res) => {
     const clip = await deps.sounds.load(String(req.params.soundId));
     deps.fleet.playClip(String(req.params.deviceId), clip, user(res));
     res.sendStatus(204);
   }));
-  api.delete("/devices/:deviceId/audio", guard("operator"), (req, res) => {
+  api.delete("/devices/:deviceId/audio", guard("operator", "sounds:play"), (req, res) => {
     deps.fleet.stopAudio(String(req.params.deviceId), user(res));
     res.sendStatus(204);
   });
 
-  api.delete("/devices/:deviceId/control", guard("operator"), (req, res) => {
+  api.delete("/devices/:deviceId/control", guard("operator", "devices:command"), (req, res) => {
     deps.fleet.releaseControl(String(req.params.deviceId), user(res));
     res.sendStatus(204);
   });
-  api.post("/devices/:deviceId/announcement", guard("operator"), (req, res) => {
+  api.post("/devices/:deviceId/announcement", guard("operator", "devices:announce"), (req, res) => {
     deps.announcements.speak(String(req.params.deviceId), typedSpeechRequest.parse(req.body).text, user(res));
     res.sendStatus(204);
   });
 
   // Overrides of other systems, announced aloud by devices
-  api.post("/announcements", guard("operator"), (req, res) => {
+  api.post("/announcements", guard("operator", "devices:announce"), (req, res) => {
+    // It reaches every device, which a key limited to some may not do.
+    if (limitOf(res)) throw new HttpError(403, "forbidden", "This API key is limited to some devices, announce on one device instead");
     const request = announcementRequest.parse(req.body);
     deps.alerts.recordOverride(request, user(res).displayName); // first: it happened even if nothing can say it
     res.json({ devices: deps.announcements.announce(request, user(res)) });
   });
 
   // ctZNOS profiles
-  api.get("/people", guard("operator"), (_req, res) => void res.json(deps.clearance.redactPeople(user(res), deps.people.list())));
+  api.get("/people", guard("operator", "people:read"), (_req, res) => void res.json(deps.clearance.redactPeople(user(res), deps.people.list())));
   api.post("/people", guard("admin"), asyncHandler(async (req, res) => {
     res.status(201).json(await deps.people.create(personProfile.parse(req.body), user(res).username));
   }));
@@ -394,7 +458,7 @@ export function createApp(deps: AppDependencies) {
     res.sendStatus(204);
   }));
 
-  api.get("/alerts", guard("viewer"), (_req, res) => void res.json(deps.alerts.list(user(res).role)));
+  api.get("/alerts", guard("viewer", "alerts:read"), (_req, res) => void res.json(deps.alerts.list(user(res).role)));
 
   // Phone accounts
   api.get("/devices/:deviceId/phone", guard("admin"), asyncHandler(async (req, res) => {
@@ -441,6 +505,24 @@ export function createApp(deps: AppDependencies) {
     const grant = await deps.groups.remove(String(req.params.groupId));
     log("group.removed", { actor: user(res).username, provider: grant.provider, group: grant.group, role: grant.role });
     res.json(grant);
+  }));
+  api.get("/admin/api-keys", guard("admin"), (_req, res) => void res.json(deps.apiKeys.list()));
+  api.post("/admin/api-keys", guard("admin"), asyncHandler(async (req, res) => {
+    const request = apiKeyRequest.parse(req.body);
+    const unknown = (request.deviceIds ?? []).find((id) => !deps.fleet.getDevice(id));
+    if (unknown) throw new HttpError(400, "invalid_command", `Unknown device "${unknown}"`);
+    const key = await deps.apiKeys.create(request, user(res).username);
+    log("apikey.created", { actor: user(res).username, keyId: key.id, name: key.name, scopes: key.scopes, deviceIds: key.deviceIds, actions: key.actions, expiresAt: key.expiresAt });
+    res.status(201).json(key);
+  }));
+  api.post("/admin/api-keys/:keyId/revoke", guard("admin"), asyncHandler(async (req, res) => {
+    const key = await deps.apiKeys.revoke(String(req.params.keyId));
+    log("apikey.revoked", { actor: user(res).username, keyId: key.id, name: key.name });
+    res.json(key);
+  }));
+  api.delete("/admin/api-keys/:keyId", guard("admin"), asyncHandler(async (req, res) => {
+    await deps.apiKeys.remove(String(req.params.keyId));
+    res.sendStatus(204);
   }));
   api.get("/admin/server-key", guard("admin"), (_req, res) => void res.json(deps.server));
 

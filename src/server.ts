@@ -7,6 +7,7 @@ import { createApp } from "./app.js";
 import { SoundStore } from "./audio/soundStore.js";
 import { log } from "./log.js";
 import { EntraAuthenticator } from "./auth/entra.js";
+import { ApiKeyService } from "./auth/apiKeys.js";
 import { GroupStore } from "./auth/groupStore.js";
 import { LdapAuthenticator } from "./auth/ldap.js";
 import { LocalAccounts, parseLocalUsers, type LocalAccount } from "./auth/local.js";
@@ -43,6 +44,7 @@ export async function createRuntime(config: Config, database: Database) {
   const fleet = new FleetService(registry);
   const defaultGroups = { ldap: config.ldapGroups, entra: config.entraGroups };
   const groups = await GroupStore.load(database, defaultGroups);
+  const apiKeys = await ApiKeyService.load(database);
   const sounds = await SoundStore.load(database);
   const finder = config.visionUrl ? httpFaceFinder(config.visionUrl) : null;
   const faces = await FaceTemplates.load(database, finder !== null);
@@ -88,6 +90,7 @@ export async function createRuntime(config: Config, database: Database) {
 
   const app = createApp({
     sessions,
+    apiKeys,
     fleet,
     registry,
     groups,

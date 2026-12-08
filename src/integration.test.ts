@@ -825,3 +825,95 @@ describe("phone accounts", () => {
     expect((await api(`/devices/${deviceId}/phone`, tokens.operator)).status).toBe(403);
   });
 });
+
+describe("API keys", () => {
+  const makeKey = async (body: object) => {
+    const response = await api("/admin/api-keys", tokens.admin, { method: "POST", body: JSON.stringify({ name: "assistant", expiresInDays: 30, ...body }) });
+    expect(response.status).toBe(201);
+    return (await response.json()) as { id: string; secret: string };
+  };
+  const speak = (deviceId: string, secret: string, action = "speak") =>
+    api(`/devices/${deviceId}/commands`, secret, { method: "POST", body: JSON.stringify({ action, params: { text: "hi" } }) });
+
+  it("lets_only_an_admin_manage_keys_and_never_a_key", async () => {
+    expect((await api("/admin/api-keys", tokens.operator)).status).toBe(403);
+    const { secret } = await makeKey({ scopes: ["devices:read", "devices:command", "people:read"] });
+    expect((await api("/admin/api-keys", secret)).status).toBe(403);
+    expect((await api("/admin/api-keys", secret, { method: "POST", body: JSON.stringify({ name: "x", scopes: ["devices:read"], expiresInDays: 1 }) })).status).toBe(403);
+    expect((await api("/auth/me", secret)).status).toBe(403);
+  });
+
+  it("refuses_a_key_that_lasts_over_a_year_or_has_no_scope", async () => {
+    const bad = (body: object) => api("/admin/api-keys", tokens.admin, { method: "POST", body: JSON.stringify({ name: "x", scopes: ["devices:read"], expiresInDays: 30, ...body }) });
+    expect((await bad({ expiresInDays: 366 })).status).toBe(400);
+    expect((await bad({ scopes: [] })).status).toBe(400);
+    expect((await bad({ scopes: ["everything"] })).status).toBe(400);
+    expect((await bad({ deviceIds: ["dev-nobody"] })).status).toBe(400);
+  });
+
+  it("opens_only_what_the_scopes_name", async () => {
+    const { deviceId } = await connectDevice();
+    const reader = await makeKey({ scopes: ["devices:read"] });
+
+    expect((await api("/devices", reader.secret)).status).toBe(200);
+    expect((await api(`/devices/${deviceId}/commands`, reader.secret)).status).toBe(200);
+    expect((await speak(deviceId, reader.secret)).status).toBe(403);
+    expect((await api("/sounds", reader.secret)).status).toBe(403);
+    expect((await api("/people", reader.secret)).status).toBe(403);
+    expect((await api("/alerts", reader.secret)).status).toBe(403);
+    expect((await api(`/devices/${deviceId}/announcement`, reader.secret, { method: "POST", body: JSON.stringify({ text: "hi" }) })).status).toBe(403);
+    expect((await api(`/devices/${deviceId}/phone`, reader.secret)).status).toBe(403);
+  });
+
+  it("closes_every_route_under_a_device_to_a_key_without_the_right_scope", async () => {
+    const { deviceId } = await connectDevice();
+    const soundsOnly = await makeKey({ scopes: ["sounds:read"] });
+    const calls: Array<[string, string]> = [
+      ["GET", ""], ["GET", "/capabilities"], ["GET", "/commands"], ["GET", "/commands/x"], ["POST", "/commands"],
+      ["PUT", "/screen-image"], ["DELETE", "/screen-image"], ["POST", "/sounds/x/play"], ["DELETE", "/audio"],
+      ["DELETE", "/control"], ["POST", "/announcement"], ["GET", "/phone"], ["PUT", "/phone"], ["DELETE", "/phone"],
+    ];
+    for (const [method, path] of calls) {
+      const response = await api(`/devices/${deviceId}${path}`, soundsOnly.secret, { method, ...(method === "GET" || method === "DELETE" ? {} : { body: "{}" }) });
+      expect(response.status, `${method} ${path}`).toBe(403);
+    }
+  });
+
+  it("sends_only_the_actions_a_key_is_limited_to", async () => {
+    const { deviceId } = await connectDevice();
+    const key = await makeKey({ scopes: ["devices:command"], actions: ["speak"] });
+
+    expect((await speak(deviceId, key.secret)).status).toBe(202);
+    expect((await speak(deviceId, key.secret, "drive")).status).toBe(403);
+  });
+
+  it("hides_the_devices_a_key_is_not_limited_to", async () => {
+    const first = await connectDevice();
+    const second = await connectDevice();
+    const key = await makeKey({ scopes: ["devices:read", "devices:command", "devices:announce"], deviceIds: [first.deviceId] });
+
+    const listed = (await (await api("/devices", key.secret)).json()) as Array<{ id: string }>;
+    expect(listed.map((device) => device.id)).toEqual([first.deviceId]);
+    expect((await api(`/devices/${second.deviceId}`, key.secret)).status).toBe(404);
+    expect((await speak(second.deviceId, key.secret)).status).toBe(404);
+    expect((await speak(first.deviceId, key.secret)).status).toBe(202);
+    expect((await api("/announcements", key.secret, { method: "POST", body: "{}" })).status).toBe(403);
+  });
+
+  it("stops_a_revoked_key_at_once", async () => {
+    const key = await makeKey({ scopes: ["devices:read"] });
+    expect((await api("/devices", key.secret)).status).toBe(200);
+
+    expect((await api(`/admin/api-keys/${key.id}/revoke`, tokens.admin, { method: "POST" })).status).toBe(200);
+
+    expect((await api("/devices", key.secret)).status).toBe(401);
+    expect((await api("/devices", "ctos_made-up")).status).toBe(401);
+  });
+
+  it("never_lists_the_secret_again", async () => {
+    const key = await makeKey({ scopes: ["devices:read"] });
+    const listed = await (await api("/admin/api-keys", tokens.admin)).text();
+    expect(listed).toContain(key.id);
+    expect(listed).not.toContain(key.secret);
+  });
+});
