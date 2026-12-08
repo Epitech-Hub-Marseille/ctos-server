@@ -8,6 +8,8 @@ import { SoundStore } from "./audio/soundStore.js";
 import { log } from "./log.js";
 import { EntraAuthenticator } from "./auth/entra.js";
 import { AiSessions } from "./ai/aiSessions.js";
+import { RtspCameras } from "./cameras/rtspCameras.js";
+import { DoorService } from "./doors/doorService.js";
 import { AiViews } from "./ai/aiViews.js";
 import { StillGrabber } from "./ai/stillGrabber.js";
 import { ApiKeyService } from "./auth/apiKeys.js";
@@ -82,6 +84,11 @@ export async function createRuntime(config: Config, database: Database) {
   });
   people.describeClearancesWith((person, role) => clearance.clearancesOf(person, role));
   const alerts = await AlertService.load(database, fleet);
+  const cameras = await RtspCameras.load(database, registry, fleet);
+  const doors = await DoorService.load(database, {
+    canView: (user, unit) => clearance.canView(user, unit),
+    onOverride: (door, actor) => alerts.recordOverride({ kind: "door_override", subject: `${door.name} (${door.state})` }, actor),
+  });
   const profileRequests = await ProfileRequests.load(database, people, (text, severity) => alerts.recordPeople(text, severity));
   const recognition = new RecognitionService(fleet, people, faces, finder);
   const phones = PhoneService.load(database, fleet);
@@ -112,6 +119,7 @@ export async function createRuntime(config: Config, database: Database) {
         sounds,
         people: (user) => clearance.redactPeople(user, people.list()),
         alerts: (role) => alerts.list(role),
+        doors,
         grabber,
       },
       personPhoto: (user, personId) => {
@@ -125,6 +133,8 @@ export async function createRuntime(config: Config, database: Database) {
     sounds,
     people,
     alerts,
+    cameras,
+    doors,
     org,
     infrastructure,
     clearance,

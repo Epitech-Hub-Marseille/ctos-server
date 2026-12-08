@@ -991,6 +991,41 @@ describe("AI shell", () => {
     expect((await (await ai.ai("/visualShell")).json()).cameras).toEqual([]);
   });
 
+  it("walks_the_menus_to_a_door_and_overrides_it_only_within_its_clearance", async () => {
+    const admin = (path: string, body: object) => api(path, tokens.admin, { method: "POST", body: JSON.stringify(body) });
+    const kind = (await (await admin("/clearance/presets/corporate", {})).json()) as { id: string };
+    const scheme = (await (await api("/clearance", tokens.admin)).json()) as { levels: { id: string; kindId: string }[] };
+    const level = scheme.levels.find((candidate) => candidate.kindId === kind.id)!;
+    await admin("/admin/doors", { name: "Server room", requiredLevelIds: [level.id] });
+    const ai = await makeAi({ scopes: ["ai:shell", "devices:read", "doors:override"] });
+
+    expect((await ai.shell("menu")).lines[0]).toBe("== ctOS control ==");
+    expect((await ai.shell("select doors")).lines).toContain("  1. Server room  [NO ACCESS]");
+    await ai.shell("select 1");
+    const refused = await ai.shell("select open");
+    expect(refused.ok).toBe(false);
+    expect(refused.lines[0]).toContain("Access denied");
+
+    await admin("/clearance/grants", { levelId: level.id, subject: "api_key", subjectId: ai.id });
+    expect((await ai.shell('door open "Server room"')).lines).toEqual(["Server room is now open"]);
+    expect((await ai.shell("scan")).lines).toContain("Doors open: 1 / 1");
+  });
+
+  it("adds_an_rtsp_camera_as_a_device_that_never_shows_its_password", async () => {
+    const add = (body: object, token = tokens.admin) => api("/admin/cameras", token, { method: "POST", body: JSON.stringify(body) });
+    expect((await add({ name: "Yard", url: "http://10.0.0.9/stream" })).status).toBe(400);
+    expect((await add({ name: "Yard", url: "rtsp://10.0.0.9/stream" }, tokens.operator)).status).toBe(403);
+    const response = await add({ name: "Yard", url: "rtsp://10.0.0.9/stream", username: "admin", password: "camera-secret" });
+    expect(response.status).toBe(201);
+    const device = (await response.json()) as { id: string; protocol: string; status: string };
+    expect(device).toMatchObject({ protocol: "rtsp", status: "online" });
+    const capabilities = await (await api(`/devices/${device.id}/capabilities`, tokens.viewer)).text();
+    expect(capabilities).toContain("zoom");
+    expect(capabilities).not.toContain("camera-secret");
+    expect((await api(`/admin/devices/${device.id}/revoke`, tokens.admin, { method: "POST" })).status).toBe(200);
+    expect(runtime.fleet.getDevice(device.id)).toBeNull();
+  });
+
   it("stops_the_cameras_of_a_key_when_it_is_revoked", async () => {
     const { deviceId } = await connectDevice(undefined, undefined, { video: VIDEO });
     const ai = await makeAi();

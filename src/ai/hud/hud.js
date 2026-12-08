@@ -12,7 +12,7 @@
   var STALE_MS = 4000;
   var TAP_WARNING_MS = 10000;
 
-  var state = { cameras: [], selected: null, log: [], lastSeq: 0, lastFrameAt: 0, lastStatus: "NO SIGNAL" };
+  var state = { ui: {}, followed: null, cameras: [], selected: null, log: [], lastSeq: 0, lastFrameAt: 0, lastStatus: "NO SIGNAL" };
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -37,6 +37,15 @@
   var statusIcon = el("div", "icon", "◎");
   var statusBig = el("div", "big");
   var statusSmall = el("div", "small", "System activated");
+  // The kinds of thing the AI does, as a row of tiles. The one it is doing now is lit.
+  var ACTIVITY_TILES = { camera: "CAM", scan: "ENV", zoom: "ZOOM", voice: "VOX", command: "CMD", override: "KEY" };
+  var tiles = el("div", "tiles");
+  var tileOf = {};
+  Object.keys(ACTIVITY_TILES).forEach(function (kind) {
+    tileOf[kind] = el("div", "tile", ACTIVITY_TILES[kind]);
+    tiles.appendChild(tileOf[kind]);
+  });
+  var statusDetail = el("div", "detail");
   var topLeft = el("div", "panel tl");
   var rec = el("div", "rec");
   rec.appendChild(el("i"));
@@ -47,7 +56,7 @@
   statusText.appendChild(statusSmall);
   status.appendChild(statusIcon);
   status.appendChild(statusText);
-  [cameraTitle, rec, cameraSub, status].forEach(function (node) { topLeft.appendChild(node); });
+  [cameraTitle, rec, cameraSub, tiles, status, statusDetail].forEach(function (node) { topLeft.appendChild(node); });
   app.appendChild(topLeft);
 
   var brand = el("div", "brand");
@@ -309,6 +318,104 @@
   }
   setInterval(paintMosaics, MOSAIC_STEP_MS);
 
+  // How long each thing stays on screen after the AI did it, in milliseconds.
+  var ACTIVITY_MS = 8000;
+  var WARNING_MS = 6000;
+  var SCAN_MS = 15000;
+  var DOORS_MS = 25000;
+  var ZOOM_FRAME_MS = 3000;
+
+  var menuPanel = el("div", "panel menu");
+  var sidePanels = el("div", "side");
+  var scanPanel = el("div", "panel scan");
+  var doorPanel = el("div", "panel doors");
+  sidePanels.appendChild(scanPanel);
+  sidePanels.appendChild(doorPanel);
+  var warningBar = el("div", "warning");
+  var zoomFrame = el("div", "zoomframe");
+  [menuPanel, sidePanels, warningBar, zoomFrame].forEach(function (node) { app.appendChild(node); });
+  var drawnUi = "";
+
+  function isRecent(thing, ms) {
+    return Boolean(thing) && Date.now() - Date.parse(thing.at) < ms;
+  }
+
+  function drawMenu(menu) {
+    menuPanel.appendChild(el("h2", "", menu.title));
+    var list = el("ol");
+    menu.items.forEach(function (item, index) {
+      var row = el("li", index === menu.chosen ? "chosen" : "");
+      row.appendChild(el("b", "", (index < 9 ? "0" : "") + (index + 1)));
+      row.appendChild(el("span", "name", item.label));
+      if (item.tag) row.appendChild(el("span", "tag" + (item.isAlert ? " alert" : ""), item.tag));
+      list.appendChild(row);
+    });
+    if (!menu.items.length) list.appendChild(el("li", "", "Nothing here"));
+    menuPanel.appendChild(list);
+  }
+
+  function drawDoors(doors) {
+    doorPanel.appendChild(el("h2", "", "Door sys."));
+    doors.forEach(function (door) {
+      var label = !door.hasAccess ? "No access" : door.state === "open" ? "Open" : "Locked";
+      var row = el("div", "door " + (!door.hasAccess ? "denied" : door.state));
+      row.appendChild(el("span", "name", door.name));
+      row.appendChild(el("span", "state", label));
+      doorPanel.appendChild(row);
+    });
+  }
+
+  // The panels are only built again when what they show changed, not 30 times a second.
+  function renderUi() {
+    var ui = state.ui;
+    var menu = ui.menu;
+    var doors = ui.doors && ui.doors.length && (isRecent(ui.doors[0], DOORS_MS) || (menu && menu.name.indexOf("door") === 0)) ? ui.doors : null;
+    var scan = isRecent(ui.scan, SCAN_MS) ? ui.scan : null;
+    var warning = isRecent(ui.warning, WARNING_MS) ? ui.warning : null;
+    var zoom = isRecent(ui.zoom, ZOOM_FRAME_MS) && ui.zoom.level > 1 ? ui.zoom : null;
+    var activity = isRecent(ui.activity, ACTIVITY_MS) ? ui.activity : null;
+    Object.keys(tileOf).forEach(function (kind) { tileOf[kind].classList.toggle("on", Boolean(activity) && activity.kind === kind); });
+    if (activity) statusBig.textContent = activity.title;
+    statusDetail.textContent = activity ? activity.detail : "";
+
+    var signature = JSON.stringify([menu, doors, scan, warning, zoom]);
+    if (signature === drawnUi) return;
+    drawnUi = signature;
+    [menuPanel, scanPanel, doorPanel, warningBar, zoomFrame].forEach(function (node) { node.textContent = ""; });
+    menuPanel.style.display = menu ? "block" : "none";
+    scanPanel.style.display = scan ? "block" : "none";
+    doorPanel.style.display = doors ? "block" : "none";
+    warningBar.style.display = warning ? "flex" : "none";
+    zoomFrame.style.display = zoom ? "grid" : "none";
+    if (menu) drawMenu(menu);
+    if (doors) drawDoors(doors);
+    if (scan) {
+      scanPanel.appendChild(el("h2", "", "Environment"));
+      scan.rows.forEach(function (row) {
+        var line = el("div", "reading");
+        line.appendChild(el("span", "", row.label));
+        line.appendChild(el("b", "", row.value));
+        scanPanel.appendChild(line);
+      });
+    }
+    if (warning) {
+      warningBar.appendChild(el("div", "mark", "!"));
+      var words = el("div");
+      words.appendChild(el("strong", "", warning.title));
+      words.appendChild(el("span", "", warning.text));
+      warningBar.appendChild(words);
+    }
+    if (zoom) zoomFrame.appendChild(el("span", "", "x" + zoom.level));
+  }
+
+  // The view follows the camera the AI chose, until the person watching picks another one.
+  function followFocus() {
+    if (state.ui.focus && state.ui.focus !== state.followed) {
+      state.followed = state.ui.focus;
+      state.selected = state.ui.focus;
+    }
+  }
+
   function renderTabs() {
     tabs.textContent = "";
     if (state.cameras.length < 2) return;
@@ -343,6 +450,7 @@
     readoutBig.textContent = isLive ? (age / 1000).toFixed(1) + " s" : "--";
     readoutSmall.textContent = "Picture age · " + state.cameras.length + " camera" + (state.cameras.length === 1 ? "" : "s");
     renderTabs();
+    renderUi();
   }
 
   function renderLog() {
@@ -357,7 +465,7 @@
   // The next request waits for the answer to the last one, so a slow link lowers the rate instead of piling up requests.
   function pollFrames() {
     get("/view/frames")
-      .then(function (answer) { state.cameras = answer.cameras; })
+      .then(function (answer) { state.cameras = answer.cameras; state.ui = answer.ui || {}; followFocus(); })
       .catch(function () { state.cameras = []; })
       .then(function () { render(); setTimeout(pollFrames, FRAME_MS); });
   }

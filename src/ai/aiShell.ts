@@ -4,7 +4,9 @@ import { canSeeDevice, keyPrincipal, requireAction, requireScope } from "../auth
 import type { FleetService } from "../fleet/fleet.js";
 import { faceLines, describeFaces } from "./aiFaces.js";
 import { MAX_CAMERAS_PER_AI, aiIdOf, type AiSessions } from "./aiSessions.js";
+import { ShellMenus } from "./shellMenus.js";
 import { readParams, splitWords } from "./shellWords.js";
+import type { DoorService } from "../doors/doorService.js";
 import type { StillGrabber } from "./stillGrabber.js";
 
 const RECOGNITION_ACTION = "recognition_view";
@@ -20,6 +22,7 @@ export interface ShellDependencies {
   /** The profiles as this reader may know them. */
   people: (user: ReturnType<typeof keyPrincipal>) => Person[];
   alerts: (role: Role) => Alert[];
+  doors: Pick<DoorService, "list" | "canOverride" | "override">;
   sessions: AiSessions;
   grabber: StillGrabber;
   waitMs?: number;
@@ -46,6 +49,15 @@ const HELP = [
   "  actions [device]             the actions it accepts, with their parameters",
   "  camera on|off [device]       watch the camera and recognise faces, pictures appear in the visual shell",
   "  faces [device]               who is in view, restricted when your access level does not allow the profile",
+  "  menu [name]                  open a menu: main, devices, cameras, doors, actions",
+  "  list                         the open menu again",
+  "  select <number or name>      choose an item of the open menu",
+  "  back | exit                  one menu up, or close the menu",
+  "  doors                        the doors, their state and whether your clearance reaches them",
+  "  door open|lock <name>        override a door",
+  "  scan                         query the surroundings: devices, doors, people in view, readings",
+  "  zoom <level> [device]        zoom a camera",
+  "  focus <device>               choose which open camera the visual shell shows",
   "  do <action> [name=value ...] send an action, for example: do move_to forwardM=0.5",
   "  say <text>                   have the device say a text aloud",
   "  sounds                       list the sound clips",
@@ -63,9 +75,21 @@ const HELP = [
 /** The text shell an AI types into: each line is a verb and its words, answered in plain lines (decision 0020). */
 export class AiShell {
   private readonly verbs: Record<string, Verb>;
+  private readonly menus: ShellMenus;
 
   constructor(private readonly key: ApiKey, private readonly deps: ShellDependencies) {
+    this.menus = new ShellMenus(key, deps, (line) => this.dispatch(line));
     this.verbs = {
+      menu: (words) => this.menus.open(words[0]),
+      list: () => this.menus.list(),
+      select: (words) => this.menus.select(words.join(" ")),
+      back: () => this.menus.back(),
+      exit: () => this.menus.close(),
+      doors: () => this.menus.open("doors"),
+      door: (words) => this.menus.door(words[0], words.slice(1).join(" ")),
+      scan: () => this.menus.scan(this.session.current),
+      zoom: (words) => this.zoom(words),
+      focus: (words) => this.focus(words),
       help: () => HELP,
       devices: () => this.devices(),
       open: (words) => this.open(words),
@@ -103,17 +127,47 @@ export class AiShell {
     let lines: string[];
     let ok = true;
     try {
-      const [verb, ...words] = splitWords(line);
-      if (!verb) throw new HttpError(400, "invalid_command", "Type a command, help lists them");
-      const run = this.verbs[verb.toLowerCase()];
-      if (!run) throw new HttpError(400, "invalid_command", `Unknown command "${verb}", help lists them`);
-      lines = await run(words);
+      lines = await this.dispatch(line);
     } catch (error) {
       ok = false;
       lines = [error instanceof HttpError || error instanceof Error ? error.message : String(error)];
+      const isRefusal = error instanceof HttpError && error.status === 403;
+      this.deps.sessions.warn(this.aiId, isRefusal ? "Access denied" : "Command failed", lines[0]!);
     }
     this.deps.sessions.record(this.aiId, ok ? "out" : "error", lines.join("\n"));
     return { ok, lines, cameras: [...this.session.cameras], opened: [...this.session.opened], current: this.session.current ?? null };
+  }
+
+  private async dispatch(line: string): Promise<string[]> {
+    const [verb, ...words] = splitWords(line);
+    if (!verb) throw new HttpError(400, "invalid_command", "Type a command, help lists them");
+    const run = this.verbs[verb.toLowerCase()];
+    if (!run) throw new HttpError(400, "invalid_command", `Unknown command "${verb}", help lists them`);
+    return run(words);
+  }
+
+  /** Zooms a camera through the action of its device, so the same limits of the key apply. */
+  private async zoom([level, name]: string[]): Promise<string[]> {
+    requireScope(this.key, "devices:command");
+    requireAction(this.key, "zoom");
+    const wanted = Number(level);
+    if (!Number.isFinite(wanted)) throw new HttpError(400, "invalid_command", "zoom <level> [device], 1 is the whole picture");
+    const device = this.deviceOf(name);
+    this.deps.fleet.submit(device.id, { action: "zoom", params: { level: wanted } }, keyPrincipal(this.key));
+    this.session.ui.zoom = { deviceId: device.id, level: wanted, at: this.deps.sessions.timestamp() };
+    this.deps.sessions.act(this.aiId, "zoom", "Camera zoom", `${device.name} x${wanted}`);
+    return [`${device.name} zoomed to x${wanted}`];
+  }
+
+  /** Chooses which of the open cameras the visual shell shows. */
+  private focus([name]: string[]): string[] {
+    requireScope(this.key, "devices:read");
+    const device = this.deviceOf(name);
+    if (!this.session.cameras.has(device.id)) throw new HttpError(400, "invalid_command", `Turn the camera on first: camera on ${device.id}`);
+    this.session.ui.focus = device.id;
+    this.session.current = device.id;
+    this.deps.sessions.act(this.aiId, "camera", "Camera select", device.name);
+    return [`Looking through ${device.name}`];
   }
 
   private visibleDevices(): Device[] {
@@ -184,6 +238,8 @@ export class AiShell {
     this.session.cameras.add(device.id);
     this.session.opened.add(device.id);
     this.deps.grabber.want(device.id);
+    this.session.ui.focus = device.id;
+    this.deps.sessions.act(this.aiId, "camera", "Scanning", device.name);
     const isRecognising = this.setRecognition(device.id, "on");
     return [`Camera of ${device.name} on, pictures follow in the visual shell${isRecognising ? ", faces are recognised" : ""}`];
   }
@@ -227,6 +283,7 @@ export class AiShell {
     requireAction(this.key, action);
     const device = this.deviceOf(undefined);
     const record = this.deps.fleet.submit(device.id, { action, params: readParams(rest) }, keyPrincipal(this.key));
+    this.deps.sessions.act(this.aiId, "command", "Device command", `${action} on ${device.name}`);
     return [await this.describeResult(device, record)];
   }
 
@@ -248,6 +305,7 @@ export class AiShell {
     if (!text) throw new HttpError(400, "invalid_command", "say <text>");
     const device = this.deviceOf(undefined);
     this.deps.announcements.speak(device.id, text, keyPrincipal(this.key));
+    this.deps.sessions.act(this.aiId, "voice", "Speaking", text);
     return [`${device.name} says: ${text}`];
   }
 
@@ -262,6 +320,7 @@ export class AiShell {
     if (!soundId) throw new HttpError(400, "invalid_command", "play <soundId>");
     const device = this.deviceOf(undefined);
     this.deps.fleet.playClip(device.id, await this.deps.sounds.load(soundId), keyPrincipal(this.key));
+    this.deps.sessions.act(this.aiId, "voice", "Playing sound", device.name);
     return [`Playing ${soundId} on ${device.name}`];
   }
 

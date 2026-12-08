@@ -115,7 +115,10 @@ export function aiRoutes(deps: AiRouteDependencies): express.Router {
     const aiId = String(req.params.aiId);
     const key = deps.apiKeys.list().find((candidate) => candidate.id === aiId);
     if (!key) throw new HttpError(404, "not_found", "No AI has this id");
-    res.set("Cache-Control", "no-store").json({ cameras: deps.sessions.framesOf(aiId).map((frame) => cameraEntry(key, frame)) });
+    res.set("Cache-Control", "no-store").json({
+      cameras: deps.sessions.framesOf(aiId).map((frame) => cameraEntry(key, frame)),
+      ui: deps.sessions.session(aiId).ui,
+    });
   });
 
   /** A photo for a card, read with the access level of the AI, so a restricted profile has none. */

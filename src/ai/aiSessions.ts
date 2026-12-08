@@ -22,6 +22,39 @@ export interface AiFrame {
   capturedAt: string;
 }
 
+export interface MenuItem {
+  /** What choosing it does, understood by the shell. */
+  value: string;
+  label: string;
+  tag?: string;
+  /** The tag is a refusal or a warning. */
+  isAlert?: boolean;
+}
+
+export interface AiMenu {
+  /** Which menu it is: main, devices, cameras, doors, door or actions. */
+  name: string;
+  title: string;
+  items: MenuItem[];
+  /** Index of the item chosen last, to light it up for the people watching. */
+  chosen?: number;
+  /** The door of a door menu. */
+  target?: string;
+}
+
+/** What the visual shell shows of what the AI does, besides pictures and faces. Times are ISO 8601. */
+export interface AiUiState {
+  menu?: AiMenu;
+  /** The thing being done now, shown in the status block. */
+  activity?: { kind: string; title: string; detail: string; at: string };
+  warning?: { title: string; text: string; at: string };
+  scan?: { rows: { label: string; value: string }[]; at: string };
+  zoom?: { deviceId: string; level: number; at: string };
+  doors?: { name: string; state: string; hasAccess: boolean; at: string }[];
+  /** Camera the view should show. */
+  focus?: string;
+}
+
 /** An AI that did nothing for this long is shown as idle. */
 export const ONLINE_WITHIN_MS = 2 * 60_000;
 
@@ -30,6 +63,7 @@ interface Session {
   opened: Set<string>;
   current?: string;
   cameras: Set<string>;
+  ui: AiUiState;
   log: AiLogEntry[];
   seq: number;
 }
@@ -49,7 +83,7 @@ export class AiSessions {
   session(aiId: string): Session {
     let found = this.sessions.get(aiId);
     if (!found) {
-      found = { opened: new Set(), cameras: new Set(), log: [], seq: 0 };
+      found = { opened: new Set(), cameras: new Set(), log: [], seq: 0, ui: {} };
       this.sessions.set(aiId, found);
     }
     return found;
@@ -72,6 +106,19 @@ export class AiSessions {
     if (session.log.length > MAX_LOG_ENTRIES) session.log.shift();
     this.listeners.forEach((listener) => listener(aiId, entry));
     return entry;
+  }
+
+  /** Sets what the AI is doing now. */
+  act(aiId: string, kind: string, title: string, detail: string): void {
+    this.session(aiId).ui.activity = { kind, title, detail, at: new Date(this.now()).toISOString() };
+  }
+
+  warn(aiId: string, title: string, text: string): void {
+    this.session(aiId).ui.warning = { title, text, at: new Date(this.now()).toISOString() };
+  }
+
+  timestamp(): string {
+    return new Date(this.now()).toISOString();
   }
 
   /** What the admins see of an AI: whether it acted lately, and what it has open. */

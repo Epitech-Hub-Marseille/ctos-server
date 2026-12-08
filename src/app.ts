@@ -4,6 +4,8 @@ import { API_KEY_PREFIX, API_SCOPES, type AiSessionSummary, type ApiKey, type Ap
 import { fingerprint, photoSchema } from "@ctos/contract/link";
 import { z } from "zod";
 import type { AlertService } from "./alerts/alertService.js";
+import type { RtspCameras } from "./cameras/rtspCameras.js";
+import type { DoorService } from "./doors/doorService.js";
 import { parseCommandRequest } from "./console/commandRequest.js";
 import { HttpError } from "./auth/errors.js";
 import type { EntraAuthenticator } from "./auth/entra.js";
@@ -44,6 +46,8 @@ export interface AppDependencies {
   sounds: SoundStore;
   people: PeopleService;
   alerts: AlertService;
+  cameras: RtspCameras;
+  doors: DoorService;
   org: OrgService;
   infrastructure: InfrastructureService;
   clearance: ClearanceService;
@@ -70,6 +74,21 @@ const apiKeyRequest = z.object({
   deviceIds: z.array(z.string().min(1).max(64)).max(50).optional(),
   actions: z.array(z.string().min(1).max(64)).max(50).optional(),
   expiresInDays: z.number().int().min(1).max(MAX_KEY_DAYS),
+});
+
+const cameraRequest = z.object({
+  name: z.string().trim().min(1).max(64),
+  url: z.string().trim().min(1).max(500),
+  username: z.string().max(128).optional(),
+  password: z.string().max(128).optional(),
+  onvifUrl: z.string().trim().max(500).optional(),
+});
+
+const doorRequest = z.object({
+  name: z.string().trim().min(1).max(64),
+  siteId: z.string().max(64).optional(),
+  requiredLevelIds: z.array(z.string().max(64)).max(10).optional(),
+  cameraDeviceId: z.string().max(64).optional(),
 });
 
 const groupGrantRequest = z.object({
@@ -506,8 +525,25 @@ export function createApp(deps: AppDependencies) {
     const saved = deps.registry.revoke(deviceId);
     deps.fleet.revoke(deviceId);
     const record = await saved;
+    await deps.cameras.remove(deviceId);
     log("device.revoked", { actor: user(res).username, deviceId: record.deviceId });
     res.json(deps.registry.toEnrollment(record));
+  }));
+  api.post("/admin/cameras", guard("admin"), asyncHandler(async (req, res) => {
+    const device = await deps.cameras.add(cameraRequest.parse(req.body));
+    log("camera.added", { actor: user(res).username, deviceId: device.id });
+    res.status(201).json(device);
+  }));
+  api.get("/admin/doors", guard("admin"), (_req, res) => void res.json(deps.doors.list()));
+  api.post("/admin/doors", guard("admin"), asyncHandler(async (req, res) => {
+    const door = await deps.doors.add(doorRequest.parse(req.body));
+    log("door.added", { actor: user(res).username, doorId: door.id });
+    res.status(201).json(door);
+  }));
+  api.delete("/admin/doors/:doorId", guard("admin"), asyncHandler(async (req, res) => {
+    await deps.doors.remove(String(req.params.doorId));
+    log("door.removed", { actor: user(res).username, doorId: String(req.params.doorId) });
+    res.sendStatus(204);
   }));
   api.get("/admin/groups", guard("admin"), (_req, res) => void res.json(deps.groups.list()));
   api.post("/admin/groups", guard("admin"), asyncHandler(async (req, res) => {

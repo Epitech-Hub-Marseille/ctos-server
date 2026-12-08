@@ -58,7 +58,8 @@ export class DeviceRegistry {
   /** Public key for the handshake. Null for anything that is not an active device. */
   activePublicKey(deviceId: string): string | null {
     const record = this.get(deviceId);
-    return record?.status === "active" ? record.publicKey : null;
+    // A camera added by hand has no key, so nothing can sign in as it.
+    return record?.status === "active" && record.publicKey ? record.publicKey : null;
   }
 
   async requestEnrollment(publicKey: string, model: string, name?: string): Promise<DeviceRecord> {
@@ -94,6 +95,17 @@ export class DeviceRegistry {
     };
     this.records.push(record);
     if (existing) await this.collection.delete(existing.deviceId);
+    return this.save(record);
+  }
+
+  /** A camera an admin added: active at once, there is no device that could ask. */
+  async addCamera(name: string): Promise<DeviceRecord> {
+    const deviceId = `dev-${randomBytes(6).toString("hex")}`;
+    const now = new Date(this.now()).toISOString();
+    const record: DeviceRecord = {
+      deviceId, name: name.trim().slice(0, MAX_NAME_LENGTH), model: "RTSP camera", publicKey: "", status: "active", requestedAt: now, decidedAt: now,
+    };
+    this.records.push(record);
     return this.save(record);
   }
 
@@ -139,7 +151,7 @@ export class DeviceRegistry {
       deviceId: record.deviceId,
       name: record.name,
       model: record.model,
-      fingerprint: fingerprint(record.publicKey),
+      fingerprint: record.publicKey ? fingerprint(record.publicKey) : "",
       status: isExpired ? "expired" : record.status,
       requestedAt: record.requestedAt,
     };
