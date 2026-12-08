@@ -5,7 +5,7 @@
   "type": "module",
   "description": "ctOS control server: user authentication (LDAP/AD, Entra ID), REST and WebSocket for the console, encrypted device gateway",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && cp -r src/ai/hud dist/ai/",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
     "simulate": "tsx src/simulator.ts",

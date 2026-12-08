@@ -7,6 +7,9 @@ import { createApp } from "./app.js";
 import { SoundStore } from "./audio/soundStore.js";
 import { log } from "./log.js";
 import { EntraAuthenticator } from "./auth/entra.js";
+import { AiSessions } from "./ai/aiSessions.js";
+import { AiViews } from "./ai/aiViews.js";
+import { StillGrabber } from "./ai/stillGrabber.js";
 import { ApiKeyService } from "./auth/apiKeys.js";
 import { GroupStore } from "./auth/groupStore.js";
 import { LdapAuthenticator } from "./auth/ldap.js";
@@ -71,6 +74,7 @@ export async function createRuntime(config: Config, database: Database) {
   const clearance = await ClearanceService.load(database, {
     units: () => org.list(),
     personByEmail: (email) => people.clearedByEmail(email),
+    apiKeyExists: (keyId) => apiKeys.list().some((key) => key.id === keyId),
     onChanged: () => {
       changed();
       people.syncEveryDevice();
@@ -88,9 +92,33 @@ export async function createRuntime(config: Config, database: Database) {
   const temporaryPasswords = await accounts.synchronize(localUsers);
   const sessions = new SessionService(await loadOrCreateSessionSecret(database), config.sessionTtlHours);
 
+  const aiSessions = new AiSessions();
+  const grabber = new StillGrabber((deviceId, jpeg) => aiSessions.putFrame(deviceId, jpeg));
+  fleet.subscribe((message) => {
+    grabber.onMessage(message);
+    if (message.type === "people.seen" && message.faces) aiSessions.putMarks(message.deviceId, message.faces);
+  });
+
   const app = createApp({
     sessions,
     apiKeys,
+    ai: {
+      sessions: aiSessions,
+      views: new AiViews(),
+      grabber,
+      shell: {
+        fleet,
+        announcements,
+        sounds,
+        people: (user) => clearance.redactPeople(user, people.list()),
+        alerts: (role) => alerts.list(role),
+        grabber,
+      },
+      personPhoto: (user, personId) => {
+        const person = clearance.redactPeople(user, people.list()).find((candidate) => candidate.id === personId);
+        return person && !person.restricted ? person.displayPhoto ?? person.photo : undefined;
+      },
+    },
     fleet,
     registry,
     groups,
@@ -132,7 +160,7 @@ export async function createRuntime(config: Config, database: Database) {
   });
 
   return {
-    server, sessions, registry, fleet, identity,
+    server, sessions, registry, fleet, identity, aiSessions,
     temporaryPasswords, importedDevices, ignoredDefaultGroups: groups.missingDefaults(defaultGroups),
   };
 }

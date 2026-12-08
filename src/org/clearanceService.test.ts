@@ -12,7 +12,7 @@ const person = { id: "ada", departmentIds: ["sec"] };
 const user = (role: SessionUser["role"], email?: string): SessionUser => ({ username: role, displayName: role, role, provider: "local", email });
 
 async function setUp() {
-  const context = { units: () => units, personByEmail: (email?: string) => (email === "ada@x.org" ? person : undefined), onChanged: () => undefined };
+  const context = { units: () => units, personByEmail: (email?: string) => (email === "ada@x.org" ? person : undefined), apiKeyExists: (id: string) => id === "key-1", onChanged: () => undefined };
   const clearance = await ClearanceService.load(new MemoryDatabase(), context);
   const kind = await clearance.applyPreset("corporate", "root");
   const [low, mid, high] = clearance.scheme().levels;
@@ -40,6 +40,20 @@ describe("ClearanceService", () => {
     expect(clearance.canView(user("operator", "ada@x.org"), locked(high.id, "mrs"))).toBe(true);
     expect(clearance.canView(user("operator", "ada@x.org"), locked(high.id, "nce"))).toBe(false);
     expect(clearance.canView(user("operator", "other@x.org"), locked(high.id, "mrs"))).toBe(false);
+  });
+
+  it("opens_a_locked_site_to_the_api_key_it_is_granted_to_and_to_no_other_key", async () => {
+    const { clearance, mid, locked } = await setUp();
+    await clearance.grant({ levelId: mid.id, subject: "api_key", subjectId: "key-1" }, "root");
+    const key = (id: string): SessionUser => ({ ...user("operator"), apiKeyId: id });
+    expect(clearance.canView(key("key-1"), locked(mid.id))).toBe(true);
+    expect(clearance.canView(key("key-2"), locked(mid.id))).toBe(false);
+    expect(clearance.canView(user("operator"), locked(mid.id))).toBe(false);
+  });
+
+  it("refuses_to_grant_to_an_api_key_that_does_not_exist", async () => {
+    const { clearance, low } = await setUp();
+    await expect(clearance.grant({ levelId: low.id, subject: "api_key", subjectId: "gone" }, "root")).rejects.toThrow(/Unknown API key/);
   });
 
   it("reports_intersite_first_then_the_sites_where_it_is_higher", async () => {
@@ -141,7 +155,7 @@ describe("ClearanceService", () => {
   it("puts_levels_stored_before_kinds_into_General", async () => {
     const database = new MemoryDatabase();
     await database.collection("clearance_levels").put("l", { id: "l", code: "1", name: "One", color: "#000000", rank: 0 });
-    const clearance = await ClearanceService.load(database, { units: () => [], personByEmail: () => undefined, onChanged: () => undefined });
+    const clearance = await ClearanceService.load(database, { units: () => [], personByEmail: () => undefined, apiKeyExists: () => false, onChanged: () => undefined });
     expect(clearance.scheme().kinds.map((kind) => kind.name)).toEqual(["General"]);
     expect(clearance.scheme().levels[0]!.kindId).toBe(clearance.scheme().kinds[0]!.id);
   });

@@ -917,3 +917,161 @@ describe("API keys", () => {
     expect(listed).not.toContain(key.secret);
   });
 });
+
+describe("AI shell", () => {
+  const VIDEO = { codec: "jpeg" as const, width: 160, height: 120, maxFps: 10 };
+  const makeAi = async (body: object = {}) => {
+    const response = await api("/admin/api-keys", tokens.admin, {
+      method: "POST",
+      body: JSON.stringify({ name: "assistant", expiresInDays: 30, scopes: ["ai:shell", "devices:read", "devices:command", "devices:announce"], ...body }),
+    });
+    const key = (await response.json()) as { id: string; secret: string };
+    const shell = async (command: string) => (await (await fetch(`${base}/api/ai/${key.id}/shell`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key.secret}` }, body: JSON.stringify({ command }),
+    })).json()) as { ok: boolean; lines: string[]; cameras: string[]; current: string | null };
+    const ai = (path: string, secret = key.secret) => fetch(`${base}/api/ai/${key.id}${path}`, { headers: { authorization: `Bearer ${secret}` } });
+    return { ...key, shell, ai };
+  };
+  const open = async (ai: Awaited<ReturnType<typeof makeAi>>, deviceId: string) => {
+    expect((await ai.shell(`open ${deviceId}`)).ok).toBe(true);
+  };
+
+  it("needs_the_shell_scope_and_only_serves_the_own_id", async () => {
+    const withoutShell = await makeAi({ scopes: ["devices:read"] });
+    expect((await withoutShell.ai("/visualShell")).status).toBe(403);
+    const ai = await makeAi();
+    const other = await makeAi();
+    expect((await fetch(`${base}/api/ai/${other.id}/visualShell`, { headers: { authorization: `Bearer ${ai.secret}` } })).status).toBe(403);
+    expect((await fetch(`${base}/api/ai/${ai.id}/visualShell`)).status).toBe(401);
+  });
+
+  it("lists_opens_and_commands_a_device_and_says_why_when_it_may_not", async () => {
+    const { deviceId } = await connectDevice();
+    const ai = await makeAi();
+
+    expect((await ai.shell("devices")).lines.join("\n")).toContain(deviceId);
+    const name = runtime.fleet.getDevice(deviceId)!.name;
+    expect((await ai.shell(`open "${name.toUpperCase()}"`)).current).toBe(deviceId); // by name, whatever the case
+    expect((await ai.shell("actions")).lines.join("\n")).toContain("speak [order] text:string");
+    const driven = await ai.shell("do drive linear=0.1");
+    expect(driven.lines[0]).toContain("drive on");
+    expect(driven.lines[0]).toContain("succeeded");
+    expect((await ai.shell("do nothing")).ok).toBe(false);
+    expect((await ai.shell("sounds")).lines[0]).toContain("sounds:read");
+    expect((await ai.shell("wat")).lines[0]).toContain('Unknown command "wat"');
+  });
+
+  it("holds_to_the_actions_and_devices_of_the_key", async () => {
+    const first = await connectDevice();
+    const second = await connectDevice();
+    const ai = await makeAi({ deviceIds: [first.deviceId], actions: ["speak"] });
+
+    expect((await ai.shell("devices")).lines.join(" ")).not.toContain(second.deviceId);
+    expect((await ai.shell(`open ${second.deviceId}`)).ok).toBe(false);
+    await open(ai, first.deviceId);
+    expect((await ai.shell("do drive linear=0")).lines[0]).toContain('may not send "drive"');
+    expect((await ai.shell("actions")).lines.join("\n")).not.toContain("drive");
+  });
+
+  it("watches_a_camera_and_shows_its_pictures_in_the_visual_shell", async () => {
+    const { deviceId } = await connectDevice(undefined, undefined, { video: VIDEO });
+    const ai = await makeAi();
+    await open(ai, deviceId);
+
+    expect((await (await ai.ai("/visualShell")).json()).cameras).toEqual([]);
+    expect((await ai.shell("camera on")).cameras).toEqual([deviceId]);
+    runtime.aiSessions.putFrame(deviceId, "/9j/AAAA");
+
+    const seen = await (await ai.ai("/visualShell")).json();
+    expect(seen.cameras).toMatchObject([{ deviceId, jpeg: "/9j/AAAA", name: runtime.fleet.getDevice(deviceId)!.name }]);
+    const jpeg = await ai.ai(`/visualShell?format=jpeg&device=${deviceId}`);
+    expect(jpeg.headers.get("content-type")).toBe("image/jpeg");
+
+    await ai.shell("camera off");
+    expect((await (await ai.ai("/visualShell")).json()).cameras).toEqual([]);
+  });
+
+  it("stops_the_cameras_of_a_key_when_it_is_revoked", async () => {
+    const { deviceId } = await connectDevice(undefined, undefined, { video: VIDEO });
+    const ai = await makeAi();
+    await open(ai, deviceId);
+    await ai.shell("camera on");
+    expect(runtime.aiSessions.hasCamera(deviceId)).toBe(true);
+
+    await api(`/admin/api-keys/${ai.id}/revoke`, tokens.admin, { method: "POST" });
+
+    expect(runtime.aiSessions.hasCamera(deviceId)).toBe(false);
+  });
+
+  it("lists_the_ais_for_admins_with_what_they_have_open", async () => {
+    const { deviceId } = await connectDevice(undefined, undefined, { video: VIDEO });
+    const ai = await makeAi({ name: "listed-ai" });
+    const quiet = await makeAi({ name: "quiet-ai" });
+    expect((await api("/ai/sessions", tokens.operator)).status).toBe(403);
+
+    await open(ai, deviceId);
+    await ai.shell("camera on");
+    const listed = (await (await api("/ai/sessions", tokens.admin)).json()) as Array<{ id: string; isOnline: boolean; openedDevices: Array<{ id: string }>; cameras: string[]; lastCommand?: string }>;
+
+    const found = listed.find((session) => session.id === ai.id)!;
+    expect(found).toMatchObject({ isOnline: true, cameras: [deviceId], lastCommand: "camera on" });
+    expect(found.openedDevices.map((device) => device.id)).toEqual([deviceId]);
+    expect(listed.find((session) => session.id === quiet.id)).toMatchObject({ isOnline: false, lines: 0 });
+    expect(listed.findIndex((session) => session.id === ai.id)).toBeLessThan(listed.findIndex((session) => session.id === quiet.id));
+
+    await api(`/admin/api-keys/${quiet.id}/revoke`, tokens.admin, { method: "POST" });
+    const after = (await (await api("/ai/sessions", tokens.admin)).json()) as Array<{ id: string }>;
+    expect(after.some((session) => session.id === quiet.id)).toBe(false);
+  });
+
+  describe("the pages for people", () => {
+    const ticketFor = async (aiId: string, token: string, mode: string) =>
+      api(`/ai/${aiId}/view-ticket`, token, { method: "POST", body: JSON.stringify({ mode }) });
+    const openPage = async (url: string) => {
+      const page = await fetch(`${base}${url}`);
+      const html = await page.text();
+      return { status: page.status, token: /data-token="([^"]+)"/.exec(html)?.[1] ?? "", html };
+    };
+    const viewer = (aiId: string, path: string, token: string) => fetch(`${base}/api/ai/${aiId}/view${path}`, { headers: { "x-view-token": token } });
+
+    it("lets_an_admin_tap_the_log_unseen_and_refuses_everyone_else", async () => {
+      const { deviceId } = await connectDevice();
+      const ai = await makeAi();
+      await open(ai, deviceId);
+      await ai.shell("do drive linear=0.1");
+
+      expect((await ticketFor(ai.id, tokens.operator, "humanified")).status).toBe(403);
+      expect((await ticketFor(ai.id, tokens.viewer, "human")).status).toBe(403);
+      expect((await ticketFor(ai.id, tokens.admin, "humanified").then((r) => r.json()) as { url: string }).url).toContain("visualShellHumanified");
+      const { url } = (await (await ticketFor(ai.id, tokens.admin, "humanified")).json()) as { url: string };
+
+      const page = await openPage(url);
+      expect(page.status).toBe(200);
+      expect(page.html).toContain("/api/ai/assets/hud.js");
+      expect((await openPage(url)).status).toBe(403); // a ticket is good once
+
+      const log = (await (await viewer(ai.id, "/log", page.token)).json()) as { entries: Array<{ kind: string; text: string }> };
+      expect(log.entries.map((entry) => entry.text).join("\n")).toContain("do drive linear=0.1");
+      // Nothing the AI can read tells it that somebody looked.
+      const afterTap = (await ai.shell("log 50")).lines.join("\n");
+      expect(afterTap).not.toMatch(/humanified|view|tap/i);
+    });
+
+    it("keeps_the_log_from_the_human_view_and_the_ai_key_from_the_pages", async () => {
+      const ai = await makeAi();
+      const { url } = (await (await ticketFor(ai.id, tokens.operator, "human")).json()) as { url: string };
+      const page = await openPage(url);
+
+      expect(page.token).not.toBe("");
+      expect((await viewer(ai.id, "/frames", page.token)).status).toBe(200);
+      expect((await viewer(ai.id, "/log", page.token)).status).toBe(403);
+      expect((await viewer(ai.id, "/frames", "view_made-up")).status).toBe(403);
+      expect((await viewer(ai.id, "/frames", ai.secret)).status).toBe(403);
+      expect((await fetch(`${base}/api/ai/${ai.id}/visualShellHumanified?ticket=nothing`)).status).toBe(403);
+    });
+
+    it("gives_a_ticket_only_for_an_ai_that_exists", async () => {
+      expect((await ticketFor("00000000-0000-0000-0000-000000000000", tokens.admin, "human")).status).toBe(404);
+    });
+  });
+});

@@ -78,7 +78,7 @@ const level = z.object({
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
   rank: z.number().int().min(0).max(1000),
 });
-const grant = z.object({ levelId: id, subject: z.enum(["role", "site", "department", "person"]), subjectId: id, siteId: id.optional() });
+const grant = z.object({ levelId: id, subject: z.enum(["role", "site", "department", "person", "api_key"]), subjectId: id, siteId: id.optional() });
 
 interface Dependencies {
   org: OrgService;

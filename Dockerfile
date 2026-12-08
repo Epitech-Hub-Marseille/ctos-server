@@ -17,6 +17,8 @@ COPY --from=build /app/ctos-server/node_modules node_modules
 COPY --from=build /app/ctos-server/dist dist
 COPY --from=build /app/ctos-server/package.json .
 # Named volumes mounted on /data and /simulator inherit this owner, so the unprivileged user can write the registry and key.
+# ffmpeg turns the H.264 video of a device into the pictures an AI looks at (decision 0020).
+RUN apk add --no-cache ffmpeg
 RUN mkdir /data /simulator && chown node:node /data /simulator
 USER node
 EXPOSE 8080

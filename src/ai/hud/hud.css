@@ -1,0 +1,70 @@
+/* The visual shell of an AI: the camera picture with panels of text over it, as on a security console. */
+:root {
+  --cyan: #5fd8ff;
+  --cyan-dim: #2a8fb3;
+  --panel: rgba(0, 12, 24, 0.72);
+  --alert: #ff4d6d;
+  --warm: #f2e65c;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #000; color: var(--cyan); overflow: hidden;
+  font-family: "Bahnschrift", "DIN Alternate", "Arial Narrow", system-ui, sans-serif; letter-spacing: 0.04em; }
+#app { position: relative; width: 100vw; height: 100vh; }
+
+.lens { position: absolute; inset: 0; display: grid; place-items: center; background: #000; }
+.picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+ }
+.panel { position: absolute; background: var(--panel); border: 1px solid rgba(95, 216, 255, 0.35); padding: 1.2vmin 1.6vmin; }
+.panel h1 { margin: 0; font-size: 4.2vmin; font-weight: 600; text-transform: uppercase; color: var(--cyan); }
+.panel h1 small { font-size: 0.6em; }
+.panel .sub { font-size: 1.7vmin; color: #cfeeff; text-transform: uppercase; line-height: 1.25; }
+.rec { display: flex; align-items: center; gap: 1vmin; margin: 0.6vmin 0; font-size: 2.4vmin; color: #fff; }
+.rec i { width: 1.8vmin; height: 1.8vmin; border-radius: 50%; background: #c1121f; }
+.status { display: flex; align-items: center; gap: 1.4vmin; margin-top: 1.4vmin; }
+.status .icon { width: 7vmin; height: 7vmin; background: var(--cyan); display: grid; place-items: center; color: #002; font-size: 4vmin; font-weight: 700; }
+.status .big { font-size: 3.6vmin; color: #fff; text-transform: uppercase; line-height: 1; }
+.status .small { font-size: 2vmin; color: #cfeeff; text-transform: uppercase; }
+
+.tl { top: 3vmin; left: 3vmin; width: 36vmin; }
+.brand { position: absolute; top: 2.6vmin; right: 3.4vmin; display: flex; align-items: center; gap: 1.6vmin; }
+.brand img { height: 6vmin; }
+.br { right: 3vmin; bottom: 3vmin; text-align: right; font-size: 2vmin; color: #cfeeff; text-transform: uppercase; }
+.br strong { display: block; font-size: 4vmin; color: #fff; }
+
+.tabs { position: absolute; left: 50%; bottom: 2.4vmin; transform: translateX(-50%); display: flex; gap: 1vmin; }
+.tabs button { background: var(--panel); border: 1px solid var(--cyan-dim); color: var(--cyan); padding: 0.8vmin 1.6vmin;
+  font: inherit; font-size: 1.8vmin; text-transform: uppercase; cursor: pointer; }
+.tabs button[aria-pressed="true"] { background: var(--cyan); color: #001; }
+
+.nosignal { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
+.nosignal div { font-size: 5vmin; color: var(--cyan); text-transform: uppercase; }
+.nosignal small { display: block; font-size: 2vmin; color: #9ad9f0; margin-top: 1vmin; }
+
+/* Humanified: the log of the AI beside the picture, and a mark for the person who watches. */
+.log { left: 3vmin; bottom: 3vmin; width: 52vmin; max-height: 46vh; overflow: hidden; display: flex; flex-direction: column; }
+.log-title { background: none; border: 0; padding: 0; margin: 0 0 0.8vmin; font: inherit; font-size: 2.2vmin; color: #fff; text-transform: uppercase; cursor: pointer; text-align: left; }
+.log.closed { width: auto; max-height: none; }
+.log.closed ol { display: none; }
+.log.closed .log-title { margin: 0; }
+.log ol { list-style: none; margin: 0; padding: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; flex: 1; }
+.log li { font-family: "Cascadia Mono", "Consolas", monospace; font-size: 1.55vmin; line-height: 1.35; white-space: pre-wrap; word-break: break-word; color: var(--cyan); }
+.log li.in { color: var(--warm); }
+.log li.error { color: var(--alert); }
+.log li.api { color: #7e97a3; }
+.tap { position: absolute; top: 2vmin; left: 50%; transform: translateX(-50%); padding: 0.6vmin 1.6vmin; font-size: 1.8vmin; color: #fff;
+  background: rgba(193, 18, 31, 0.85); text-transform: uppercase; }
+
+.hints { position: absolute; left: 50%; bottom: 0.8vmin; transform: translateX(-50%); font-size: 1.3vmin; color: #7e97a3; text-transform: uppercase; }
+.bare .panel, .bare .brand, .bare .tabs, .bare .tap, .bare .hints, .bare .nosignal { display: none; }
+
+.faces { position: absolute; inset: 0; pointer-events: none; }
+.facebox { position: absolute; border: 2px solid; box-sizing: border-box; }
+.card { position: absolute; font-family: system-ui, sans-serif; letter-spacing: 0; }
+.cardbody { display: flex; align-items: flex-start; }
+.rows { display: flex; flex-direction: column; align-items: flex-start; }
+.strip { width: fit-content; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
+.strip.white { background: #f4f4f5; color: #0d0e0f; }
+.strip.dark { background: #0d0e0f; color: #f4f4f5; }
+.strip.red { background: #c1121f; color: #f4f4f5; }
+.photo { flex: none; background: #0d0e0f; border: 2px solid #0d0e0f; box-sizing: border-box; }
+.photo img, .photo canvas { display: block; width: 100%; height: 100%; object-fit: cover; }

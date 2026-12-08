@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
-import { API_KEY_PREFIX, API_SCOPES, type ApiKey, type ApiScope, type Role, type SessionUser } from "@ctos/contract";
+import { API_KEY_PREFIX, API_SCOPES, type AiSessionSummary, type ApiKey, type ApiScope, type Role, type SessionUser } from "@ctos/contract";
 import { fingerprint, photoSchema } from "@ctos/contract/link";
 import { z } from "zod";
 import type { AlertService } from "./alerts/alertService.js";
@@ -9,6 +9,12 @@ import { HttpError } from "./auth/errors.js";
 import type { EntraAuthenticator } from "./auth/entra.js";
 import { FailureTracker } from "./auth/failureTracker.js";
 import type { ApiKeyService } from "./auth/apiKeys.js";
+import { aiRoutes, type AiRouteDependencies } from "./ai/aiRoutes.js";
+import { closeAllCameras } from "./ai/aiShell.js";
+import type { AiSessions } from "./ai/aiSessions.js";
+import type { AiViews } from "./ai/aiViews.js";
+import type { StillGrabber } from "./ai/stillGrabber.js";
+import { keyPrincipal } from "./auth/keyAccess.js";
 import type { GroupStore } from "./auth/groupStore.js";
 import type { LdapAuthenticator } from "./auth/ldap.js";
 import type { LocalAccounts } from "./auth/local.js";
@@ -30,6 +36,8 @@ import { LARGE_ORG_BODIES, organisationRoutes, resourceLinks } from "./org/route
 export interface AppDependencies {
   sessions: SessionService;
   apiKeys: ApiKeyService;
+  /** The control shell and visual shell of AIs, see decision 0020. */
+  ai: { sessions: AiSessions; views: AiViews; grabber: StillGrabber; shell: AiRouteDependencies["shell"]; personPhoto: AiRouteDependencies["personPhoto"] };
   fleet: FleetService;
   registry: DeviceRegistry;
   groups: GroupStore;
@@ -63,12 +71,6 @@ const apiKeyRequest = z.object({
   actions: z.array(z.string().min(1).max(64)).max(50).optional(),
   expiresInDays: z.number().int().min(1).max(MAX_KEY_DAYS),
 });
-
-/** Who a key acts as. No email, so the ctZNOS clearance filters treat it as somebody without clearance. */
-function keyPrincipal(key: ApiKey): SessionUser {
-  const canCommand = key.scopes.some((scope) => scope === "devices:command" || scope === "sounds:play" || scope === "devices:announce" || scope === "devices:screen");
-  return { username: `api-key:${key.name}`, displayName: `API key ${key.name}`, role: canCommand ? "operator" : "viewer", provider: "local" };
-}
 
 const groupGrantRequest = z.object({
   provider: z.enum(["ldap", "entra"]),
@@ -182,6 +184,10 @@ export function createApp(deps: AppDependencies) {
     if (!scope || !key.scopes.includes(scope)) throw new HttpError(403, "forbidden", "This API key may not do that");
     res.locals.apiKey = key;
     res.locals.user = keyPrincipal(key);
+    // What a key does is part of what its AI is seen doing, the shell writes its own lines.
+    if (!res.req.originalUrl.startsWith("/api/ai/")) {
+      res.on("finish", () => deps.ai.sessions.record(key.id, "api", `${res.req.method} ${res.req.originalUrl.split("?")[0]} ${res.statusCode}`));
+    }
     next();
   }
 
@@ -205,6 +211,14 @@ export function createApp(deps: AppDependencies) {
 
   const api = express.Router();
   app.use("/api/v1", api);
+  app.use("/api/ai", aiRoutes({
+    apiKeys: deps.apiKeys,
+    sessions: deps.ai.sessions,
+    views: deps.ai.views,
+    shell: deps.ai.shell,
+    personPhoto: deps.ai.personPhoto,
+    deviceName: (deviceId) => deps.fleet.getDevice(deviceId)?.name,
+  }));
 
   app.get("/api/healthz", (_req, res) => void res.json({ status: "ok" }));
 
@@ -517,6 +531,7 @@ export function createApp(deps: AppDependencies) {
   }));
   api.post("/admin/api-keys/:keyId/revoke", guard("admin"), asyncHandler(async (req, res) => {
     const key = await deps.apiKeys.revoke(String(req.params.keyId));
+    closeAllCameras(key.id, { fleet: deps.fleet, sessions: deps.ai.sessions, grabber: deps.ai.grabber });
     log("apikey.revoked", { actor: user(res).username, keyId: key.id, name: key.name });
     res.json(key);
   }));
@@ -524,6 +539,28 @@ export function createApp(deps: AppDependencies) {
     await deps.apiKeys.remove(String(req.params.keyId));
     res.sendStatus(204);
   }));
+  // Looking at what an AI does. The ticket opens a page in a new tab, see AiViews. Taps are only written
+  // in the server log, the AI is not told, which is the point of the humanified view.
+  api.get("/ai/sessions", guard("admin"), (_req, res) => {
+    const now = Date.now();
+    const sessions: AiSessionSummary[] = deps.apiKeys.list()
+      .filter((key) => key.scopes.includes("ai:shell") && !key.revokedAt && Date.parse(key.expiresAt) > now)
+      .map((key) => ({
+        id: key.id, name: key.name, createdBy: key.createdBy, expiresAt: key.expiresAt,
+        ...deps.ai.sessions.summary(key.id, (id) => deps.fleet.getDevice(id)?.name),
+      }))
+      .sort((a, b) => Number(b.isOnline) - Number(a.isOnline) || (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? ""));
+    res.json(sessions);
+  });
+  api.post("/ai/:aiId/view-ticket", guard("operator"), (req, res) => {
+    const { mode } = z.object({ mode: z.enum(["human", "humanified"]) }).parse(req.body);
+    if (mode === "humanified" && user(res).role !== "admin") throw new HttpError(403, "forbidden", "Only an admin may open the humanified view");
+    const aiId = String(req.params.aiId);
+    if (!deps.apiKeys.list().some((key) => key.id === aiId && key.scopes.includes("ai:shell"))) throw new HttpError(404, "not_found", "No AI has this id");
+    log("ai.view", { actor: user(res).username, aiId, mode });
+    const ticket = deps.ai.views.issueTicket(aiId, mode);
+    res.json({ url: `/api/ai/${aiId}/${mode === "human" ? "visualShellHuman" : "visualShellHumanified"}?ticket=${ticket}` });
+  });
   api.get("/admin/server-key", guard("admin"), (_req, res) => void res.json(deps.server));
 
   api.use((_req, _res, next) => next(new HttpError(404, "not_found", "Unknown route")));

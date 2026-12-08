@@ -24,6 +24,7 @@ export interface ClearedPerson {
 export interface ClearanceContext {
   units(): OrgUnit[];
   personByEmail(email: string | undefined): ClearedPerson | undefined;
+  apiKeyExists(keyId: string): boolean;
   onChanged(): void;
 }
 
@@ -36,6 +37,7 @@ const anonymous = ({ id, departmentIds }: Person): Person => ({
 /** Who someone is, as far as grants are concerned. */
 interface Holder {
   role?: Role;
+  apiKeyId?: string;
   person?: ClearedPerson;
 }
 
@@ -73,7 +75,7 @@ export class ClearanceService {
   canView(user: SessionUser, unit: OrgUnit): boolean {
     const requirement = requirementOf(unit, this.context.units());
     if (user.role === "admin" || !requirement) return true;
-    const holder = { role: user.role, person: this.context.personByEmail(user.email) };
+    const holder = { role: user.role, apiKeyId: user.apiKeyId, person: this.context.personByEmail(user.email) };
     const siteId = unit.kind === "site" ? unit.id : unit.kind === "department" ? unit.parentId : undefined;
     // A level that no longer exists is met by nobody, so it never opens anything.
     const isMet = (levelId: string): boolean => {
@@ -264,7 +266,7 @@ export class ClearanceService {
   }
 
   /** The highest level of a kind reaching the holder at a site, or intersite when no site is given. */
-  private highest({ role, person }: Holder, kindId: string, siteId: string | undefined): ClearanceLevel | undefined {
+  private highest({ role, person, apiKeyId }: Holder, kindId: string, siteId: string | undefined): ClearanceLevel | undefined {
     const departments = new Set(person?.departmentIds);
     const ownSites = new Set(this.context.units().filter((u) => departments.has(u.id)).map((u) => u.parentId));
     const reaches = (grant: ClearanceGrant): boolean => {
@@ -272,6 +274,7 @@ export class ClearanceService {
       switch (grant.subject) {
         case "role": return grant.subjectId === role;
         case "person": return grant.subjectId === person?.id;
+        case "api_key": return grant.subjectId === apiKeyId;
         case "department": return departments.has(grant.subjectId);
         case "site": return ownSites.has(grant.subjectId);
       }
@@ -292,6 +295,8 @@ export class ClearanceService {
       if (subjectId !== "viewer" && subjectId !== "operator") {
         throw new HttpError(400, "invalid_command", "Only the viewer and operator groups take a level, admins see everything");
       }
+    } else if (subject === "api_key") {
+      if (!this.context.apiKeyExists(subjectId)) throw new HttpError(400, "invalid_command", "Unknown API key");
     } else if (subject !== "person" && !this.unitOfKind(subjectId, subject)) {
       throw new HttpError(400, "invalid_command", `Unknown ${subject}`);
     }
