@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { DeviceActivity, DeviceFrame, FleetService } from "../fleet/fleet.js";
 import { AnnouncementService } from "./announcementService.js";
 import { Announcer, MOVEMENT_QUIET_MS, REPEAT_QUIET_MS, SAME_PERSON_QUIET_MS } from "./announcer.js";
-import { onAir } from "./radio.js";
+import { atVolume, onAir } from "./radio.js";
 import { sentences, spoken, typed } from "./sentences.js";
 
 const override: DeviceActivity = { kind: "override", deviceId: "dev-1", actor: "Ada Martin", role: "admin" as Role };
@@ -98,6 +98,9 @@ describe("spoken", () => {
   it("keeps_the_punctuation_of_typed_text_and_drops_markup", () => {
     expect(typed("Hello, <break/> there!  Ready?")).toBe("Hello, break there! Ready?");
   });
+  it("keeps_curly_apostrophes_ellipses_and_percentages", () => {
+    expect(typed("J’ai vu l‘écran… à 97%")).toBe("J'ai vu l'écran... à 97%");
+  });
   it("puts_the_subject_into_an_override_of_another_system", () => {
     expect(sentences.external("door_override", "Ada", "Server room")).toBe("C T O S. Door control override. Server room. Authorised by Ada.");
   });
@@ -108,6 +111,7 @@ describe("AnnouncementService", () => {
 
   function service(canAnnounce = true) {
     const said: string[] = [];
+    const speakers: (string | undefined)[] = [];
     const sent: string[] = [];
     let listener: (activity: DeviceActivity) => void = () => undefined;
     const fleet = {
@@ -117,11 +121,12 @@ describe("AnnouncementService", () => {
       takeControl: () => undefined,
       sendAnnouncement: (_id: string, sound: DeviceFrame["type"] | string) => sent.push(sound),
     } as unknown as FleetService;
-    const announcements = new AnnouncementService(fleet, () => undefined, async (sentence) => {
+    const announcements = new AnnouncementService(fleet, () => undefined, async (sentence, speaker) => {
       said.push(sentence);
-      return Buffer.from([1, 0]);
+      speakers.push(speaker);
+      return Buffer.from([0, 64]);
     });
-    return { announcements, said, sent, happen: (activity: DeviceActivity) => listener(activity) };
+    return { announcements, said, speakers, sent, happen: (activity: DeviceActivity) => listener(activity) };
   }
 
   it("speaks_what_overrides_a_device", async () => {
@@ -129,13 +134,45 @@ describe("AnnouncementService", () => {
     happen(override);
     await announcements.settled();
     expect(said).toHaveLength(1);
-    expect(sent).toEqual([onAir(Buffer.from([1, 0]), true).toString("base64")]);
+    expect(sent).toEqual([atVolume(onAir(Buffer.from([0, 64]), true), 200).toString("base64")]);
   });
   it("says_typed_text_in_the_announcer_voice", async () => {
     const { announcements, said } = service();
     announcements.speak("dev-1", "Please stand back.", { ...user, role: "operator" });
     await announcements.settled();
     expect(said).toEqual(["Please stand back."]);
+  });
+  it("says_typed_text_in_the_voice_of_the_speaker_named", async () => {
+    const { announcements, speakers } = service();
+    announcements.speak("dev-1", "Salut.", { ...user, role: "operator" }, "monika");
+    announcements.speak("dev-1", "Please stand back.", { ...user, role: "operator" });
+    await announcements.settled();
+    expect(speakers).toEqual(["monika", undefined]);
+  });
+  it("previews_a_voice_without_sending_anything_to_a_device", async () => {
+    const { announcements, speakers, sent } = service();
+    const speech = await announcements.preview("Salut.", "monika");
+    // Over the radio, like the announcer.
+    expect(speech).toEqual(onAir(Buffer.from([0, 64]), false));
+    expect(speakers).toEqual(["monika"]);
+    expect(sent).toEqual([]);
+  });
+  it("plays_each_kind_of_sound_at_the_volume_of_its_channel", async () => {
+    const { announcements, sent, happen } = service();
+    await announcements.setVolumes("dev-1", { critical: 250, normal: 80, monika: 50 }, "ada");
+    happen(override);
+    announcements.speak("dev-1", "Please stand back.", { ...user, role: "operator" });
+    announcements.speak("dev-1", "Salut.", { ...user, role: "operator" }, "monika");
+    await announcements.settled();
+    const speech = Buffer.from([0, 64]);
+    const expected = [[onAir(speech, true), 250], [onAir(speech, false), 80], [onAir(speech, false), 50]] as const;
+    expect(sent).toEqual(expected.map(([sound, percent]) => atVolume(sound, percent).toString("base64")));
+  });
+  it("scales_soundboard_clips", async () => {
+    const { announcements } = service();
+    await announcements.setVolumes("dev-1", { soundboard: 50 }, "ada");
+    const clip = { id: "snd-1", data: Buffer.from([0, 64]).toString("base64") };
+    expect(Buffer.from(announcements.soundboardClip("dev-1", clip).data, "base64").readInt16LE(0)).toBe(8192);
   });
   it("says_an_override_of_another_system_once", async () => {
     const { announcements, said } = service();

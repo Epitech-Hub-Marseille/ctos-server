@@ -961,6 +961,14 @@ describe("AI shell", () => {
     expect((await ai.shell("wat")).lines[0]).toContain('Unknown command "wat"');
   });
 
+  it("lists_the_commands_sent_and_clears_a_screen_only_with_the_scope", async () => {
+    const { deviceId } = await connectDevice();
+    const ai = await makeAi();
+    await open(ai, deviceId);
+    expect((await ai.shell("commands")).lines).toEqual(["No command yet"]);
+    expect((await ai.shell("screen clear")).lines[0]).toContain("devices:screen");
+  });
+
   it("holds_to_the_actions_and_devices_of_the_key", async () => {
     const first = await connectDevice();
     const second = await connectDevice();
@@ -1016,6 +1024,31 @@ describe("AI shell", () => {
     expect(Object.keys(runtime.aiSessions.session(ai.id).ui.used ?? {})).toEqual(["override", "scan"]);
     await ai.shell("exit");
     expect(runtime.aiSessions.session(ai.id).ui.menu).toBeUndefined();
+  });
+
+  it("gives_an_order_no_more_than_the_person_who_wrote_it_may_do", async () => {
+    const admin = (path: string, body: object) => api(path, tokens.admin, { method: "POST", body: JSON.stringify(body) });
+    // The preset is already there when another test of this file added it.
+    await admin("/clearance/presets/corporate", {});
+    const level = ((await (await api("/clearance", tokens.admin)).json()) as { levels: { id: string }[] }).levels[0]!;
+    await admin("/admin/doors", { name: "Archive", requiredLevelIds: [level.id] });
+    const ai = await makeAi({ scopes: ["ai:shell", "ai:messages", "devices:read", "devices:command", "doors:override"] });
+    await admin("/clearance/grants", { levelId: level.id, subject: "api_key", subjectId: ai.id });
+    const write = async (token: string) => (await (await api(`/assistants/${ai.id}/messages`, token, {
+      method: "POST", body: JSON.stringify({ text: "open the archive" }),
+    })).json()) as { seq: number };
+    const order = async (onBehalfOf: number, command: string) => (await (await fetch(`${base}/api/ai/${ai.id}/shell`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${ai.secret}` }, body: JSON.stringify({ command, onBehalfOf }),
+    })).json()) as { ok: boolean; lines: string[] };
+
+    const fromViewer = (await write(tokens.viewer)).seq;
+    expect((await order(fromViewer, 'door open "Archive"')).lines[0]).toContain("does not reach Archive");
+    expect((await order(fromViewer, "camera on")).lines[0]).toContain("needs the operator role");
+    expect((await order(fromViewer, "menu doors")).lines).toContain("  1. Archive  [NO ACCESS]");
+    expect((await (await ai.ai("/messages")).json()).messages).toMatchObject([{ seq: fromViewer, text: "open the archive", role: "viewer" }]);
+    expect((await order(fromViewer + 100, "doors")).lines).toBeUndefined();
+    // Without a requester the key acts with its own clearance.
+    expect((await ai.shell('door open "Archive"')).ok).toBe(true);
   });
 
   it("lets_nobody_agree_to_cameras_without_a_face_on_the_server", async () => {

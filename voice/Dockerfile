@@ -13,7 +13,7 @@ ADD --checksum=sha256:7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef36
 ADD --checksum=sha256:bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d --chmod=0444 ${RELEASE}/voices-v1.0.bin voices.bin
 # The speech to text model (Whisper small, MIT licence), held at one revision.
 RUN python -c "from faster_whisper import download_model; download_model('small', output_dir='hearing', revision='536b0662742c02347bc0e980a01041f333bce120')"
-COPY speak.py listen.py ./
+COPY speak.py listen.py voices.py ./
 USER nobody
 EXPOSE 8090
 CMD ["python", "speak.py"]

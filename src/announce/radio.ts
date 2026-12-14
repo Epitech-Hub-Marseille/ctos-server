@@ -14,8 +14,9 @@ const CRUSH_HOLD = 2;
 /**
  * The level the voice is sent at, in dB below full scale. The speech service delivers about -20, and
  * the robot plays announcements at its full media volume, so this is set by ear. 6 less is half.
+ * It was -23, which was too quiet to hear well. Peaks that get near full scale are bent by the limiter.
  */
-const VOICE_DB = -23;
+const VOICE_DB = -15;
 const HISS_DB = -54;
 const KEY_UP_MS = 45;
 const KEY_UP_DB = -33;
@@ -51,6 +52,12 @@ function squelch(): Float64Array {
 function withHiss(transmission: Float64Array): Float64Array {
   const hiss = atLevel(bandLimited(noise(transmission.length, 1), LOW_HZ, HIGH_HZ), HISS_DB);
   return transmission.map((sample, index) => sample + hiss[index]!);
+}
+
+/** The same sound at another amplitude: 50 percent is 6 dB less. Above 100, peaks are bent to stay within full scale. */
+export function atVolume(pcm: Buffer, percent: number): Buffer {
+  const scaled = fromPcm(pcm).map((sample) => (sample * percent) / 100);
+  return toPcm(percent > 100 ? limited(scaled) : scaled);
 }
 
 /**

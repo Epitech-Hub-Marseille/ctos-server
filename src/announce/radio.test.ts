@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buzz } from "./buzz.js";
 import { atLevel, fromPcm, loudness, RATE, samplesIn, toPcm } from "./dsp.js";
-import { crushed, onAir, overRadio } from "./radio.js";
+import { atVolume, crushed, onAir, overRadio } from "./radio.js";
 
 const tone = (hertz: number) => atLevel(Float64Array.from({ length: RATE }, (_, index) => Math.sin((2 * Math.PI * hertz * index) / RATE)), -20);
 const decibels = (samples: Float64Array) => 20 * Math.log10(loudness(samples));
@@ -27,12 +27,19 @@ describe("crushed", () => {
   });
 });
 
+describe("atVolume", () => {
+  it("lowers_the_level_by_6_dB_at_half", () => {
+    const quieter = fromPcm(atVolume(toPcm(tone(800)), 50));
+    expect(decibels(quieter)).toBeCloseTo(-26, 0);
+  });
+});
+
 describe("onAir", () => {
   const speech = toPcm(tone(800));
 
   it("sends_the_voice_at_its_set_level_whatever_level_it_came_in_at", () => {
     const sent = fromPcm(onAir(speech, false));
-    expect(decibels(sent.subarray(samplesIn(200), samplesIn(900)))).toBeCloseTo(-23, 0);
+    expect(decibels(sent.subarray(samplesIn(200), samplesIn(900)))).toBeCloseTo(-15, 0);
     expect(Math.max(...sent.map(Math.abs))).toBeLessThan(1);
   });
 

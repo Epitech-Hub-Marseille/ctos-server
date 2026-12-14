@@ -1,7 +1,7 @@
 """Turns a sentence into speech.
 
 POST /speak with {"text": "..."} answers with raw sound: 16 bit little endian PCM, mono, 16 kHz,
-which is what the robots play. POST /transcribe takes sound in that same form and answers
+which is what the robots play. Add "voice": "monika" to hear one of the voices of voices.py instead of CTOS_VOICE. POST /transcribe takes sound in that same form and answers
 {"text": "..."}, see listen.py. GET /healthz answers once the models are loaded.
 """
 import json
@@ -15,6 +15,7 @@ import soxr
 from kokoro_onnx import Kokoro
 
 import listen
+from voices import BLENDS, Blend
 
 PORT = 8090
 OUTPUT_RATE = 16_000
@@ -33,10 +34,28 @@ model = Kokoro("model.onnx", "voices.bin")
 synthesis = threading.Lock()
 
 
-def synthesise(text: str) -> bytes:
-    language = "en-gb" if VOICE.startswith("b") else "en-us"
+def speak_blend(text: str, blend: Blend) -> tuple[np.ndarray, float]:
+    """The sound, and the rate to read it at. Read faster than it was made, it comes out higher in pitch and
+    resonance alike, so it is made that much slower first to keep the tempo.
+    """
+    style = sum(model.get_voice_style(name) * weight for name, weight in blend.parts.items())
+    raised = 2 ** (blend.semitones / 12)
     with synthesis:
-        samples, rate = model.create(text, voice=VOICE, speed=SPEED, lang=language)
+        samples, rate = model.create(
+            text, voice=style, speed=blend.speed / raised, lang=blend.language,
+            sentence_pause=blend.sentence_pause, clause_pause=blend.clause_pause,
+        )
+    return samples, rate * raised
+
+
+def synthesise(text: str, voice: str = VOICE) -> bytes:
+    blend = BLENDS.get(voice)
+    if blend:
+        samples, rate = speak_blend(text, blend)
+    else:
+        language = "en-gb" if voice.startswith("b") else "en-us"
+        with synthesis:
+            samples, rate = model.create(text, voice=voice, speed=SPEED, lang=language)
     resampled = soxr.resample(samples, rate, OUTPUT_RATE)
     return (np.clip(resampled, -1.0, 1.0) * 32767).astype("<i2").tobytes()
 
@@ -53,10 +72,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.transcribe()
         if self.path != "/speak":
             return self.send_error(404)
-        text = self.read_text()
-        if text is None:
+        request = self.read_request()
+        if request is None:
             return self.send_error(400, f"Send {{\"text\": \"...\"}} with 1 to {MAX_TEXT} characters")
-        self.answer(200, "audio/L16", synthesise(text))
+        text, voice = request
+        if voice != VOICE and voice not in BLENDS:
+            return self.send_error(400, f"Unknown voice, choose among: {', '.join(BLENDS)}")
+        self.answer(200, "audio/L16", synthesise(text, voice))
 
     def transcribe(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
@@ -65,15 +87,18 @@ class Handler(BaseHTTPRequestHandler):
         text = listen.transcribe(self.rfile.read(length))
         self.answer(200, "application/json", json.dumps({"text": text}).encode())
 
-    def read_text(self) -> str | None:
+    def read_request(self) -> tuple[str, str] | None:
+        """The text to say and the voice to say it in."""
         length = int(self.headers.get("Content-Length") or 0)
         if not 0 < length <= MAX_BODY:
             return None
         try:
-            text = json.loads(self.rfile.read(length))["text"]
-        except (ValueError, KeyError, TypeError):
+            body = json.loads(self.rfile.read(length))
+            text, voice = body["text"], body.get("voice", VOICE)
+        except (ValueError, KeyError, TypeError, AttributeError):
             return None
-        return text if isinstance(text, str) and 0 < len(text.strip()) <= MAX_TEXT else None
+        is_sayable = isinstance(text, str) and 0 < len(text.strip()) <= MAX_TEXT and isinstance(voice, str)
+        return (text, voice) if is_sayable else None
 
     def answer(self, status: int, content_type: str, body: bytes) -> None:
         self.send_response(status)

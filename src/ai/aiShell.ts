@@ -1,4 +1,4 @@
-import type { Alert, ApiKey, CommandRecord, Device, Person, Role, Sound } from "@ctos/contract";
+import type { Alert, ApiKey, CommandRecord, Device, Person, Role, SessionUser, Sound } from "@ctos/contract";
 import { HttpError } from "../auth/errors.js";
 import { canSeeDevice, keyPrincipal, requireAction, requireScope } from "../auth/keyAccess.js";
 import type { FleetService } from "../fleet/fleet.js";
@@ -9,16 +9,21 @@ import { readParams, splitWords } from "./shellWords.js";
 import type { HearingService } from "../hearing/hearingService.js";
 import type { DoorService } from "../doors/doorService.js";
 import type { StillGrabber } from "./stillGrabber.js";
+import type { AnnouncementService } from "../announce/announcementService.js";
 
 const RECOGNITION_ACTION = "recognition_view";
 const RESULT_WAIT_MS = 8000;
 const RESULT_POLL_MS = 150;
 const DEFAULT_LOG_LINES = 20;
 const MAX_LIST_LINES = 40;
+/** What an AI says comes out in this voice, so people can tell it from the announcements of ctOS. */
+const AI_SPEAKER = "monika";
+/** Verbs that act on a device or look and listen through it. Ordered for a person, they need that person to be an operator. */
+const OPERATOR_VERBS = new Set(["camera", "faces", "focus", "listen", "transcript", "scan", "zoom", "do", "say", "talk", "play", "silence", "stop", "hangup", "release", "log", "people", "commands", "screen"]);
 
 export interface ShellDependencies {
-  fleet: Pick<FleetService, "listDevices" | "getDevice" | "capabilities" | "submit" | "commandsFor" | "playClip" | "stopAudio" | "releaseControl" | "watchVideo" | "unwatchVideo">;
-  announcements: { speak(deviceId: string, text: string, user: ReturnType<typeof keyPrincipal>): void };
+  fleet: Pick<FleetService, "listDevices" | "getDevice" | "capabilities" | "submit" | "commandsFor" | "clearImage" | "playClip" | "stopAudio" | "releaseControl" | "watchVideo" | "unwatchVideo">;
+  announcements: Pick<AnnouncementService, "speak" | "soundboardClip">;
   sounds: { list(): Sound[]; load(id: string): Promise<{ id: string; data: string; durationMs: number }> };
   /** The profiles as this reader may know them. */
   people: (user: ReturnType<typeof keyPrincipal>) => Person[];
@@ -70,6 +75,8 @@ const HELP = [
   "  stop                         stop the wheels, the head, speech and a call",
   "  hangup                       end the phone call",
   "  release                      give the device back to itself",
+  "  commands [n]                 the last commands sent to the device and how they went",
+  "  screen clear                 take the picture off the screen of the device",
   "  people                       list the ctZNOS profiles you may know",
   "  alerts                       list the alerts",
   "  log [n]                      the last lines of this shell",
@@ -81,7 +88,12 @@ export class AiShell {
   private readonly verbs: Record<string, Verb>;
   private readonly menus: ShellMenus;
 
-  constructor(private readonly key: ApiKey, private readonly deps: ShellDependencies) {
+  private readonly deps: ShellDependencies;
+
+  /** With a requester the line is somebody's order: it may do what both the key and that person may (decision 0024). */
+  constructor(private readonly key: ApiKey, deps: ShellDependencies, private readonly requester?: SessionUser) {
+    this.deps = requester ? limitedTo(requester, deps) : deps;
+    deps = this.deps;
     this.menus = new ShellMenus(key, deps, (line) => this.dispatch(line));
     this.verbs = {
       menu: (words) => this.menus.open(words[0]),
@@ -113,6 +125,8 @@ export class AiShell {
       stop: () => this.act(["stop"]),
       hangup: () => this.act(["hang_up"]),
       release: () => this.release(),
+      commands: (words) => this.commands(words),
+      screen: (words) => this.screen(words),
       people: () => this.people(),
       alerts: () => this.alerts(),
       log: (words) => this.logLines(words),
@@ -150,6 +164,9 @@ export class AiShell {
     if (!verb) throw new HttpError(400, "invalid_command", "Type a command, help lists them");
     const run = this.verbs[verb.toLowerCase()];
     if (!run) throw new HttpError(400, "invalid_command", `Unknown command "${verb}", help lists them`);
+    if (this.requester?.role === "viewer" && OPERATOR_VERBS.has(verb.toLowerCase())) {
+      throw new HttpError(403, "forbidden", `Access denied: ${this.requester.displayName} may not order "${verb.toLowerCase()}", that needs the operator role`);
+    }
     return run(words);
   }
 
@@ -324,7 +341,8 @@ export class AiShell {
   private async describeResult(device: Device, sent: CommandRecord): Promise<string> {
     const deadline = Date.now() + (this.deps.waitMs ?? RESULT_WAIT_MS);
     let record = sent;
-    while (record.status === "accepted" && Date.now() < deadline) {
+    // "running" is not an end either: answering then hid the failures a robot reports a moment later.
+    while ((record.status === "accepted" || record.status === "running") && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, this.deps.pollMs ?? RESULT_POLL_MS));
       record = this.deps.fleet.commandsFor(device.id).find((command) => command.id === sent.id) ?? record;
     }
@@ -337,7 +355,7 @@ export class AiShell {
     const text = words.join(" ").trim();
     if (!text) throw new HttpError(400, "invalid_command", "say <text>");
     const device = this.deviceOf(undefined);
-    this.deps.announcements.speak(device.id, text, keyPrincipal(this.key));
+    this.deps.announcements.speak(device.id, text, keyPrincipal(this.key), AI_SPEAKER);
     this.deps.sessions.act(this.aiId, "voice", "Speaking", text);
     return [`${device.name} says: ${text}`];
   }
@@ -352,7 +370,8 @@ export class AiShell {
     requireScope(this.key, "sounds:play");
     if (!soundId) throw new HttpError(400, "invalid_command", "play <soundId>");
     const device = this.deviceOf(undefined);
-    this.deps.fleet.playClip(device.id, await this.deps.sounds.load(soundId), keyPrincipal(this.key));
+    const clip = this.deps.announcements.soundboardClip(device.id, await this.deps.sounds.load(soundId));
+    this.deps.fleet.playClip(device.id, clip, keyPrincipal(this.key));
     this.deps.sessions.act(this.aiId, "voice", "Playing sound", device.name);
     return [`Playing ${soundId} on ${device.name}`];
   }
@@ -369,6 +388,21 @@ export class AiShell {
     const device = this.deviceOf(undefined);
     this.deps.fleet.releaseControl(device.id, keyPrincipal(this.key));
     return [`${device.name} is its own again`];
+  }
+
+  private commands([count]: string[]): string[] {
+    requireScope(this.key, "devices:read");
+    const records = this.deps.fleet.commandsFor(this.deviceOf(undefined).id).slice(0, Math.min(Number(count) || 5, MAX_LIST_LINES));
+    if (records.length === 0) return ["No command yet"];
+    return records.map((record) => `${record.action}  ${record.status}${record.message ? `: ${record.message}` : ""}`);
+  }
+
+  private screen([verb]: string[]): string[] {
+    requireScope(this.key, "devices:screen");
+    if (verb !== "clear") throw new HttpError(400, "invalid_command", "screen clear");
+    const device = this.deviceOf(undefined);
+    this.deps.fleet.clearImage(device.id, keyPrincipal(this.key));
+    return [`Screen of ${device.name} cleared`];
   }
 
   private people(): string[] {
@@ -388,6 +422,37 @@ export class AiShell {
     const wanted = Math.min(Number(count) || DEFAULT_LOG_LINES, this.session.log.length);
     return this.deps.sessions.logAfter(this.aiId, 0, wanted).map((entry) => `${entry.kind}  ${entry.text.split("\n")[0]}`);
   }
+}
+
+/**
+ * The dependencies as far as one person reaches: a door opens only when the clearance of the key and of the
+ * person both cover it, and profiles and alerts are the ones both may read.
+ */
+function limitedTo(requester: SessionUser, deps: ShellDependencies): ShellDependencies {
+  const { doors, people, alerts } = deps;
+  return {
+    ...deps,
+    doors: {
+      list: () => doors.list(),
+      canOverride: (user, door) => doors.canOverride(user, door) && doors.canOverride(requester, door),
+      override: async (doorId, state, user) => {
+        const door = doors.list().find((candidate) => candidate.id === doorId);
+        if (door && !doors.canOverride(requester, door)) {
+          throw new HttpError(403, "forbidden", `Access denied: the clearance of ${requester.displayName} does not reach ${door.name}`);
+        }
+        return doors.override(doorId, state, user);
+      },
+    },
+    people: (user) => {
+      const known = new Map(people(requester).map((person) => [person.id, person]));
+      return people(user).flatMap((person) => {
+        const theirs = known.get(person.id);
+        if (!theirs) return [];
+        return [theirs.restricted ? theirs : person];
+      });
+    },
+    alerts: (role) => (requester.role === "viewer" ? [] : alerts(role)),
+  };
 }
 
 /** For a key that was revoked: its cameras stop at once, whatever it had open. */

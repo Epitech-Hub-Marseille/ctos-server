@@ -1,7 +1,9 @@
+import { MessageService } from "./messages/messageService.js";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { AlertService } from "./alerts/alertService.js";
 import { AnnouncementService } from "./announce/announcementService.js";
+import { DeviceVolumes } from "./announce/deviceVolumes.js";
 import { httpVoice } from "./announce/voice.js";
 import { createApp } from "./app.js";
 import { SoundStore } from "./audio/soundStore.js";
@@ -96,7 +98,8 @@ export async function createRuntime(config: Config, database: Database) {
   const recognition = new RecognitionService(fleet, people, faces, finder);
   const phones = PhoneService.load(database, fleet);
   const voice = config.voiceUrl ? httpVoice(config.voiceUrl) : null;
-  const announcements = new AnnouncementService(fleet, (id) => people.list().find((person) => person.id === id)?.name, voice);
+  const announcements = new AnnouncementService(fleet, (id) => people.list().find((person) => person.id === id)?.name, voice,
+    Date.now, await DeviceVolumes.load(database));
   const localUsers = parseLocalUsers(config.localUsers);
   const accounts = new LocalAccounts(database.collection<LocalAccount>("accounts"));
   const temporaryPasswords = await accounts.synchronize(localUsers);
@@ -130,6 +133,7 @@ export async function createRuntime(config: Config, database: Database) {
     ai: {
       sessions: aiSessions,
       views: new AiViews(),
+      messages: new MessageService(),
       grabber,
       shell: {
         fleet,

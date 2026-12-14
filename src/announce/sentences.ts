@@ -24,7 +24,9 @@ export function spoken(text: string, maxLength = MAX_SPOKEN_NAME): string {
 
 /** Text an operator typed, kept to what can be read aloud. Punctuation stays, it sets the pauses. */
 export function typed(text: string): string {
-  return text.replace(/[^\p{L}\p{N} .,;:!?'-]/gu, " ").replace(/\s+/g, " ").trim();
+  // Phones, word processors and language models write ’ and …. Dropped, "J’ai" would be read as "J ai".
+  const plain = text.replace(/[‘’]/g, "'").replace(/…/g, "...");
+  return plain.replace(/[^\p{L}\p{N} .,;:!?'%-]/gu, " ").replace(/\s+/g, " ").trim();
 }
 
 const named = (name: string) => spoken(name) || "an operator";

@@ -8,6 +8,7 @@ import { canSeeDevice, keyPrincipal } from "../auth/keyAccess.js";
 import { describeFaces } from "./aiFaces.js";
 import { AiShell, type ShellDependencies } from "./aiShell.js";
 import { aiIdOf, type AiSessions } from "./aiSessions.js";
+import type { MessageService } from "../messages/messageService.js";
 import type { AiViews, ViewMode } from "./aiViews.js";
 
 const HUD_SCRIPT = readFileSync(new URL("./hud/hud.js", import.meta.url), "utf8");
@@ -23,6 +24,7 @@ export interface AiRouteDependencies {
   apiKeys: ApiKeyService;
   sessions: AiSessions;
   views: AiViews;
+  messages: MessageService;
   shell: Omit<ShellDependencies, "sessions">;
   deviceName: (deviceId: string) => string | undefined;
   /** The photo of a profile as the reader may see it: nothing for a restricted one. JPEG, base64. */
@@ -85,8 +87,12 @@ export function aiRoutes(deps: AiRouteDependencies): express.Router {
   });
 
   router.post("/:aiId/shell", asAi, express.json({ limit: "16kb" }), (req, res: KeyResponse, next) => {
-    const { command } = z.object({ command: z.string().min(1).max(COMMAND_MAX_CHARS) }).parse(req.body);
-    const shell = new AiShell(res.locals.key, { ...deps.shell, sessions: deps.sessions });
+    const { command, onBehalfOf } = z.object({
+      command: z.string().min(1).max(COMMAND_MAX_CHARS),
+      onBehalfOf: z.number().int().positive().optional(),
+    }).parse(req.body);
+    const requester = onBehalfOf === undefined ? undefined : deps.messages.senderOf(aiIdOf(res.locals.key), onBehalfOf);
+    const shell = new AiShell(res.locals.key, { ...deps.shell, sessions: deps.sessions }, requester);
     shell.run(command).then((result) => void res.json(result), next);
   });
 
@@ -120,6 +126,27 @@ export function aiRoutes(deps: AiRouteDependencies): express.Router {
         lines: lines.map((line) => ({ ...line, device: deps.deviceName(line.deviceId) ?? line.deviceId })),
       });
     }, next);
+  });
+
+  const requireMessages = (key: ApiKey) => {
+    if (!key.scopes.includes("ai:messages")) throw new HttpError(403, "forbidden", "This API key does not have the scope ai:messages");
+  };
+
+  /** What people wrote to the AI: answers as soon as somebody writes, or empty after `waitMs`. */
+  router.get("/:aiId/messages", asAi, (req, res: KeyResponse, next) => {
+    requireMessages(res.locals.key);
+    const query = z.object({
+      after: z.coerce.number().int().min(0).default(0),
+      waitMs: z.coerce.number().int().min(0).max(MAX_TRANSCRIPT_WAIT_MS).default(0),
+    }).parse(req.query);
+    deps.messages.incoming(aiIdOf(res.locals.key), query.after, query.waitMs)
+      .then((messages) => void res.set("Cache-Control", "no-store").json({ messages }), next);
+  });
+
+  router.post("/:aiId/messages", asAi, express.json({ limit: "16kb" }), (req, res: KeyResponse) => {
+    requireMessages(res.locals.key);
+    const { to, text } = z.object({ to: z.string().min(1).max(256), text: z.string().trim().min(1).max(COMMAND_MAX_CHARS) }).parse(req.body);
+    res.status(201).json(deps.messages.fromAssistant(aiIdOf(res.locals.key), to, text));
   });
 
   /** What the view draws of the listening, undefined while the AI listens to nothing. */

@@ -14,6 +14,7 @@ import type { ApiKeyService } from "./auth/apiKeys.js";
 import { aiRoutes, type AiRouteDependencies } from "./ai/aiRoutes.js";
 import { closeAllCameras } from "./ai/aiShell.js";
 import type { AiSessions } from "./ai/aiSessions.js";
+import type { MessageService } from "./messages/messageService.js";
 import type { AiViews } from "./ai/aiViews.js";
 import type { StillGrabber } from "./ai/stillGrabber.js";
 import { keyPrincipal } from "./auth/keyAccess.js";
@@ -26,6 +27,7 @@ import { TicketStore } from "./auth/tickets.js";
 import type { FleetService } from "./fleet/fleet.js";
 import type { DeviceRegistry } from "./fleet/registry.js";
 import type { AnnouncementService } from "./announce/announcementService.js";
+import { VOLUME_CHANNELS } from "./announce/deviceVolumes.js";
 import type { PeopleService } from "./people/peopleService.js";
 import type { ProfileRequests } from "./people/profileRequests.js";
 import type { PhoneService } from "./phone/phoneService.js";
@@ -39,7 +41,7 @@ export interface AppDependencies {
   sessions: SessionService;
   apiKeys: ApiKeyService;
   /** The control shell and visual shell of AIs, see decision 0020. */
-  ai: { sessions: AiSessions; views: AiViews; grabber: StillGrabber; shell: AiRouteDependencies["shell"]; personPhoto: AiRouteDependencies["personPhoto"] };
+  ai: { messages: MessageService; sessions: AiSessions; views: AiViews; grabber: StillGrabber; shell: AiRouteDependencies["shell"]; personPhoto: AiRouteDependencies["personPhoto"] };
   fleet: FleetService;
   registry: DeviceRegistry;
   groups: GroupStore;
@@ -127,7 +129,18 @@ const announcementRequest = z.object({
   subject: z.string().trim().max(80).optional(),
   deviceId: z.string().min(1).optional(),
 });
-const typedSpeechRequest = z.object({ text: z.string().trim().min(1).max(300) });
+const typedSpeechRequest = z.object({
+  text: z.string().trim().min(1).max(300),
+  /** One of the voices of voice/voices.py, without it the announcer speaks. */
+  voice: z.enum(["monika"]).optional(),
+});
+const volumeRange = ({ min, max }: { min: number; max: number }) => z.number().int().min(min).max(max).optional();
+const volumesRequest = z.strictObject({
+  critical: volumeRange(VOLUME_CHANNELS.critical),
+  normal: volumeRange(VOLUME_CHANNELS.normal),
+  monika: volumeRange(VOLUME_CHANNELS.monika),
+  soundboard: volumeRange(VOLUME_CHANNELS.soundboard),
+});
 const phoneRequest = z.object({
   server: z.string().trim(),
   port: z.number().int(),
@@ -231,6 +244,7 @@ export function createApp(deps: AppDependencies) {
   const api = express.Router();
   app.use("/api/v1", api);
   app.use("/api/ai", aiRoutes({
+    messages: deps.ai.messages,
     apiKeys: deps.apiKeys,
     sessions: deps.ai.sessions,
     views: deps.ai.views,
@@ -403,7 +417,8 @@ export function createApp(deps: AppDependencies) {
   }));
   api.post("/devices/:deviceId/sounds/:soundId/play", guard("operator", "sounds:play"), asyncHandler(async (req, res) => {
     const clip = await deps.sounds.load(String(req.params.soundId));
-    deps.fleet.playClip(String(req.params.deviceId), clip, user(res));
+    const deviceId = String(req.params.deviceId);
+    deps.fleet.playClip(deviceId, deps.announcements.soundboardClip(deviceId, clip), user(res));
     res.sendStatus(204);
   }));
   api.delete("/devices/:deviceId/audio", guard("operator", "sounds:play"), (req, res) => {
@@ -416,8 +431,24 @@ export function createApp(deps: AppDependencies) {
     res.sendStatus(204);
   });
   api.post("/devices/:deviceId/announcement", guard("operator", "devices:announce"), (req, res) => {
-    deps.announcements.speak(String(req.params.deviceId), typedSpeechRequest.parse(req.body).text, user(res));
+    const { text, voice } = typedSpeechRequest.parse(req.body);
+    deps.announcements.speak(String(req.params.deviceId), text, user(res), voice);
     res.sendStatus(204);
+  });
+
+  api.get("/devices/:deviceId/volumes", guard("operator", "devices:announce"), (req, res) => {
+    res.json(deps.announcements.volumes(String(req.params.deviceId)));
+  });
+  api.put("/devices/:deviceId/volumes", guard("operator", "devices:announce"), asyncHandler(async (req, res) => {
+    const changes = volumesRequest.parse(req.body);
+    await deps.announcements.setVolumes(String(req.params.deviceId), changes, user(res).username);
+    res.sendStatus(204);
+  }));
+
+  api.post("/speech/preview", guard("operator", "devices:announce"), async (req, res) => {
+    const { text, voice } = typedSpeechRequest.parse(req.body);
+    const speech = await deps.announcements.preview(text, voice);
+    res.json({ pcm: speech.toString("base64"), sampleRate: 16_000 });
   });
 
   // Overrides of other systems, announced aloud by devices
@@ -561,6 +592,24 @@ export function createApp(deps: AppDependencies) {
     log("group.removed", { actor: user(res).username, provider: grant.provider, group: grant.group, role: grant.role });
     res.json(grant);
   }));
+  /** The AIs a person can write to, and their conversation with each. Keys cannot use these: the sender must be a person. */
+  const assistants = () => deps.apiKeys.list().filter((key) => !key.revokedAt && Date.parse(key.expiresAt) > Date.now()
+    && key.scopes.includes("ai:shell") && key.scopes.includes("ai:messages"));
+  const assistant = (id: string) => {
+    const found = assistants().find((key) => key.id === id);
+    if (!found) throw new HttpError(404, "not_found", "No assistant has this id");
+    return found;
+  };
+  api.get("/assistants", guard("viewer"), (_req, res) => void res.json(assistants().map(({ id, name }) => ({ id, name }))));
+  api.get("/assistants/:aiId/messages", guard("viewer"), (req, res) => {
+    const { id } = assistant(String(req.params.aiId));
+    res.set("Cache-Control", "no-store").json(deps.ai.messages.threadOf(id, user(res).username, Number(req.query.after) || 0));
+  });
+  api.post("/assistants/:aiId/messages", guard("viewer"), (req, res) => {
+    const { id } = assistant(String(req.params.aiId));
+    const { text } = z.object({ text: z.string().trim().min(1).max(2000) }).parse(req.body);
+    res.status(201).json(deps.ai.messages.fromPerson(id, user(res), text));
+  });
   api.get("/admin/api-keys", guard("admin"), (_req, res) => void res.json(deps.apiKeys.list()));
   api.post("/admin/api-keys", guard("admin"), asyncHandler(async (req, res) => {
     const request = apiKeyRequest.parse(req.body);
@@ -572,6 +621,7 @@ export function createApp(deps: AppDependencies) {
   }));
   api.post("/admin/api-keys/:keyId/revoke", guard("admin"), asyncHandler(async (req, res) => {
     const key = await deps.apiKeys.revoke(String(req.params.keyId));
+    deps.ai.messages.forget(key.id);
     closeAllCameras(key.id, { fleet: deps.fleet, sessions: deps.ai.sessions, grabber: deps.ai.grabber, hearing: deps.ai.shell.hearing });
     log("apikey.revoked", { actor: user(res).username, keyId: key.id, name: key.name });
     res.json(key);
