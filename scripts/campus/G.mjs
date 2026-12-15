@@ -37,6 +37,7 @@ const bank = (west) => {
   return hull(lifts.filter((poly) => poly[0][1] > 800).filter((poly) => (poly.reduce((sum, q) => sum + q[0], 0) / poly.length < 1700) === west).flat());
 };
 
+const escE = [[780, 666], [971, 571], [1020, 682], [985, 700], [877, 757], [797, 803]];
 const wcOuest = block(box(1150, 1150, 1450, 1390));
 const wcEst = block(box(2230, 700, 2530, 990));
 const escCD = block(box(2110, 990, 2345, 1285));
@@ -49,17 +50,17 @@ const west = sections([900, 900], {
   paliers: [[1010, 600], [1040, 680]],
   nord: [[1130, 760], [1170, 830]],
   ascenseurs: [[1250, 900], [1330, 1000], [1400, 1100]],
-}, [escAB, wcOuest]);
+}, [escAB, wcOuest, escE, bank(true)]);
 const lobby = sections([1620, 1500], {
   ouest: [[1420, 1250], [1480, 1330]],
   accueil: [[1620, 1500], [1700, 1600], [1760, 1700]],
   estSud: [[1830, 1250], [1900, 1180]],
-}, [...cabins]);
+}, [...cabins, wcOuest, bank(true)]);
 const east = sections([2050, 1000], {
   galerie: [[2050, 1000], [2150, 1050]],
   ascenseurs: [[2040, 1010], [2120, 1030]],
   wc: [[2280, 850], [2300, 920]],
-}, [escCD, wcEst, ...bank(false).length ? [bank(false)] : []]);
+}, [escCD, wcEst, bank(false)]);
 
 export const rooms = [
   T("local-cta", "Local CTA rez-de-chaussée", 159.58, [[863, 443]], [1010, 556], { aliases: ["cta"], doorKind: "manual", kind: "technical" }),
@@ -75,7 +76,7 @@ const section = (id, name, poly, extra = {}) => ({ id, name, kind: "circulation"
 export const spots = [
   { id: "lift-ouest", name: "Ascenseurs ouest (rez-de-chaussée)", kind: "lift", at: [1300, 1060], poly: bank(true), aliases: ["ascenseur ouest", "ascenseurs ouest"] },
   { id: "lift-est", name: "Ascenseurs est (rez-de-chaussée)", kind: "lift", at: [2110, 955], poly: bank(false), aliases: ["ascenseur est", "ascenseurs est"] },
-  { id: "esc-e", name: "Escalier E (rez-de-chaussée)", kind: "stairs", at: [900, 720], poly: [[780, 666], [971, 571], [1020, 682], [985, 700], [877, 757], [797, 803]] },
+  { id: "esc-e", name: "Escalier E (rez-de-chaussée)", kind: "stairs", at: [900, 720], poly: escE },
   { id: "esc-a", name: "Escaliers A et B (rez-de-chaussée)", kind: "stairs", at: [1095, 1215], poly: escAB, aliases: ["escalier a", "escalier b", "escaliers a et b"] },
   { id: "esc-cd", name: "Escaliers C et D (rez-de-chaussée)", kind: "stairs", at: [2125, 1000], poly: escCD },
   { id: "sortie-1", name: "Entrée principale étudiants", kind: "entrance", at: [1810, 1795], poly: [[1780, 1790], [1880, 1830], [1860, 1870], [1760, 1850]], aliases: ["entree principale", "sortie 1", "entree"] },
