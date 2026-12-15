@@ -1,7 +1,7 @@
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 const dir="/home/liamcolle/Projects/ctOS-Buddy/";
-const file=readdirSync(dir).find(f=>f.startsWith("5-2"));
+const file=readdirSync(dir).find(f=>f.startsWith("5-"+(process.argv[3]||"2")));
 const doc=await pdfjs.getDocument({data:new Uint8Array(readFileSync(dir+file))}).promise;
 const page=await doc.getPage(1);const vp=page.getViewport({scale:1,rotation:0});
 const tc=await page.getTextContent();
