@@ -6,6 +6,8 @@ import { z } from "zod";
 import type { AlertService } from "./alerts/alertService.js";
 import type { RtspCameras } from "./cameras/rtspCameras.js";
 import type { DoorService } from "./doors/doorService.js";
+import type { CampusStore } from "./campus/campusStore.js";
+import type { Navigator } from "./campus/navigator.js";
 import { parseCommandRequest } from "./console/commandRequest.js";
 import { HttpError } from "./auth/errors.js";
 import type { EntraAuthenticator } from "./auth/entra.js";
@@ -50,6 +52,7 @@ export interface AppDependencies {
   alerts: AlertService;
   cameras: RtspCameras;
   doors: DoorService;
+  campus: { store: CampusStore; navigator: Navigator };
   org: OrgService;
   infrastructure: InfrastructureService;
   clearance: ClearanceService;
@@ -249,6 +252,7 @@ export function createApp(deps: AppDependencies) {
     sessions: deps.ai.sessions,
     views: deps.ai.views,
     shell: deps.ai.shell,
+    campus: deps.campus,
     personPhoto: deps.ai.personPhoto,
     deviceName: (deviceId) => deps.fleet.getDevice(deviceId)?.name,
   }));
@@ -570,6 +574,50 @@ export function createApp(deps: AppDependencies) {
     log("camera.added", { actor: user(res).username, deviceId: device.id });
     res.status(201).json(device);
   }));
+
+  // Campus map and the robots on it (decision 0025)
+  const camp = deps.campus;
+  const visibleTo = (res: Response, deviceId: string): boolean => limitOf(res)?.includes(deviceId) ?? true;
+  api.get("/campus/map", guard("viewer", "map:read"), (_req, res) => void res.json(camp.store.get()));
+  api.put("/campus/map", guard("admin"), asyncHandler(async (req, res) => {
+    res.json(await camp.store.replace(req.body, user(res).username));
+    deps.fleet.listDevices().forEach((device) => camp.navigator.sendDock(device.id));
+  }));
+  api.patch("/campus/doors/:doorId", guard("admin"), asyncHandler(async (req, res) => {
+    const { autonomous } = z.object({ autonomous: z.boolean() }).parse(req.body);
+    res.json(await camp.store.setAutonomous(String(req.params.doorId), autonomous, user(res).username));
+  }));
+  api.get("/campus/robots", guard("viewer", "map:read"), (_req, res) => {
+    const robots = deps.fleet.listDevices().filter((device) => visibleTo(res, device.id) && camp.navigator.poseOf(device.id))
+      .map((device) => ({ deviceId: device.id, name: device.name, pose: camp.navigator.poseOf(device.id), mission: camp.navigator.missionOf(device.id) }));
+    res.json(robots);
+  });
+  api.post("/campus/robots/:deviceId/goto", guard("operator", "map:navigate"), asyncHandler(async (req, res) => {
+    const deviceId = String(req.params.deviceId);
+    if (!visibleTo(res, deviceId)) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
+    const allowed = (res.locals.apiKey as ApiKey | undefined)?.actions;
+    if (allowed && !allowed.includes("follow_route")) throw new HttpError(403, "forbidden", 'This API key may not send "follow_route"');
+    const { place } = z.object({ place: z.string().min(1).max(120) }).parse(req.body);
+    res.status(202).json(await camp.navigator.goto(deviceId, place, user(res), deps.doors));
+  }));
+  api.post("/campus/robots/:deviceId/locate", guard("operator", "map:navigate"), asyncHandler(async (req, res) => {
+    const deviceId = String(req.params.deviceId);
+    if (!visibleTo(res, deviceId)) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
+    const body = z.object({ place: z.string().max(120).optional(), levelId: z.string().max(40).optional(), x: z.number().finite().optional(), y: z.number().finite().optional(), headingDeg: z.number().finite().optional() }).parse(req.body);
+    res.json(await camp.navigator.locate(deviceId, body, user(res)));
+  }));
+  api.post("/campus/robots/:deviceId/lift", guard("operator", "map:navigate"), asyncHandler(async (req, res) => {
+    const deviceId = String(req.params.deviceId);
+    if (!visibleTo(res, deviceId)) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
+    const { levelId } = z.object({ levelId: z.string().min(1).max(40) }).parse(req.body);
+    res.json(await camp.navigator.confirmLift(deviceId, levelId, user(res)));
+  }));
+  api.post("/campus/robots/:deviceId/cancel", guard("operator", "map:navigate"), asyncHandler(async (req, res) => {
+    const deviceId = String(req.params.deviceId);
+    if (!visibleTo(res, deviceId)) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
+    res.json((await camp.navigator.cancel(deviceId, user(res))) ?? { status: "idle" });
+  }));
+
   api.get("/admin/doors", guard("admin"), (_req, res) => void res.json(deps.doors.list()));
   api.post("/admin/doors", guard("admin"), asyncHandler(async (req, res) => {
     const door = await deps.doors.add(doorRequest.parse(req.body));

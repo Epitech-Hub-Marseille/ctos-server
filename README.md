@@ -17,6 +17,8 @@ Announcements are processed in `src/announce/radio.ts`. The buzz is rebuilt from
 
 Faces are recognised here when `VISION_URL` points at the service in `vision/`, which the compose file of the console runs. Without it devices recognise by themselves.
 
+The digital twin of the building (`src/campus/`) is made by `scripts/build-campus-map.mjs` from the geometry in `scripts/campus/` (room outlines, circulation and doors read off the vector drawing of the architect's plans; every outline is checked against the area the plan writes in the room, and every way and door against the wall lines kept in `walls.json`, the build warns of any that crosses a wall). It is kept in MongoDB once somebody changes it; when the shipped map is redrawn the stored one is replaced by it and the doors the admins marked autonomous are kept. The server plans routes and runs the missions, `npm run simulate` has a Buddy that drives them. The plan pictures are in the console, `public/campus/`.
+
 Spoken announcements need the speech service in `voice/` and `VOICE_URL` pointing at it. The compose file of the console runs both. Its model files are downloaded and checked when the image is built. Without `VOICE_URL` nothing is announced.
 
 All settings are environment variables, listed in `src/config.ts` and in the manual (ctOS repo, `docs/MANUAL.md`).

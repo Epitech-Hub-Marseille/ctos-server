@@ -10,6 +10,9 @@ import type { HearingService } from "../hearing/hearingService.js";
 import type { DoorService } from "../doors/doorService.js";
 import type { StillGrabber } from "./stillGrabber.js";
 import type { AnnouncementService } from "../announce/announcementService.js";
+import type { CampusStore } from "../campus/campusStore.js";
+import type { Navigator } from "../campus/navigator.js";
+import { findPlace, planRoute, NoRouteError } from "../campus/routePlanner.js";
 
 const RECOGNITION_ACTION = "recognition_view";
 const RESULT_WAIT_MS = 8000;
@@ -19,7 +22,7 @@ const MAX_LIST_LINES = 40;
 /** What an AI says comes out in this voice, so people can tell it from the announcements of ctOS. */
 const AI_SPEAKER = "monika";
 /** Verbs that act on a device or look and listen through it. Ordered for a person, they need that person to be an operator. */
-const OPERATOR_VERBS = new Set(["camera", "faces", "focus", "listen", "transcript", "scan", "zoom", "do", "say", "talk", "play", "silence", "stop", "hangup", "release", "log", "people", "commands", "screen"]);
+const OPERATOR_VERBS = new Set(["goto", "locate", "lift", "camera", "faces", "focus", "listen", "transcript", "scan", "zoom", "do", "say", "talk", "play", "silence", "stop", "hangup", "release", "log", "people", "commands", "screen"]);
 
 export interface ShellDependencies {
   fleet: Pick<FleetService, "listDevices" | "getDevice" | "capabilities" | "submit" | "commandsFor" | "clearImage" | "playClip" | "stopAudio" | "releaseControl" | "watchVideo" | "unwatchVideo">;
@@ -29,6 +32,8 @@ export interface ShellDependencies {
   people: (user: ReturnType<typeof keyPrincipal>) => Person[];
   alerts: (role: Role) => Alert[];
   doors: Pick<DoorService, "list" | "canOverride" | "override">;
+  /** The map of the building and the robots on it (decision 0025). */
+  campus: { store: Pick<CampusStore, "get">; navigator: Pick<Navigator, "poseOf" | "missionOf" | "goto" | "locate" | "confirmLift" | "cancel"> };
   sessions: AiSessions;
   grabber: StillGrabber;
   hearing: HearingService;
@@ -77,6 +82,14 @@ const HELP = [
   "  release                      give the device back to itself",
   "  commands [n]                 the last commands sent to the device and how they went",
   "  screen clear                 take the picture off the screen of the device",
+  "  minimap [on|off|<level>]     show or hide the minimap of the building in the visual shell, toggles without a word",
+  "  where [device]               where the robot is on the map and what it is doing",
+  "  places [text]                the places of the map the robot can be sent to, doors it cannot pass are marked",
+  "  goto <place>                 send the robot to a place, it drives there by itself, opens the autonomous doors, and tells the way",
+  "  route <place>                the way there, without going",
+  "  locate <place>               say where the robot stands, a fix of its position",
+  "  lift <level>                 tell the robot it is out of the lift on that level",
+  "  stop                         stop at once, and end the mission",
   "  people                       list the ctZNOS profiles you may know",
   "  alerts                       list the alerts",
   "  log [n]                      the last lines of this shell",
@@ -122,11 +135,18 @@ export class AiShell {
       sounds: () => this.sounds(),
       play: (words) => this.play(words),
       silence: () => this.silence(),
-      stop: () => this.act(["stop"]),
+      stop: () => this.stopAll(),
       hangup: () => this.act(["hang_up"]),
       release: () => this.release(),
       commands: (words) => this.commands(words),
       screen: (words) => this.screen(words),
+      minimap: (words) => this.minimap(words),
+      where: (words) => this.where(words),
+      places: (words) => this.places(words),
+      goto: (words) => this.goto(words),
+      route: (words) => this.route(words),
+      locate: (words) => this.locate(words),
+      lift: (words) => this.lift(words),
       people: () => this.people(),
       alerts: () => this.alerts(),
       log: (words) => this.logLines(words),
@@ -416,6 +436,117 @@ export class AiShell {
   private alerts(): string[] {
     requireScope(this.key, "alerts:read");
     return this.deps.alerts(keyPrincipal(this.key).role).slice(0, MAX_LIST_LINES).map((alert) => `${alert.at}  ${alert.severity}  ${alert.text}`);
+  }
+
+
+  private async stopAll(): Promise<string[]> {
+    const device = this.deviceOf(undefined);
+    if (this.has("map:navigate")) await this.deps.campus.navigator.cancel(device.id, keyPrincipal(this.key));
+    return this.act(["stop"]);
+  }
+
+  private has(scope: ApiKey["scopes"][number]): boolean {
+    return this.key.scopes.includes(scope);
+  }
+
+  private minimap(words: string[]): string[] {
+    requireScope(this.key, "map:read");
+    const map = this.deps.campus.store.get();
+    const ui = this.session.ui;
+    const word = words[0]?.toLowerCase();
+    const level = word ? map.levels.find((candidate) => candidate.id.toLowerCase() === word || candidate.name.toLowerCase() === words.join(" ").toLowerCase()) : undefined;
+    if (word && word !== "on" && word !== "off" && !level) throw new HttpError(400, "invalid_command", `minimap on|off|<level>, the levels are ${map.levels.map((candidate) => candidate.id).join(", ")}`);
+    const on = word === "off" ? false : word ? true : !ui.map?.on;
+    ui.map = { on, levelId: level?.id ?? (word === "on" || !word ? ui.map?.levelId : undefined) };
+    this.deps.sessions.act(this.aiId, "map", "Minimap", on ? (ui.map.levelId ?? "following the robot") : "off");
+    return [on ? `Minimap on, ${ui.map.levelId ? map.levels.find((candidate) => candidate.id === ui.map!.levelId)!.name : "on the level of the robot"}` : "Minimap off"];
+  }
+
+  private where(words: string[]): string[] {
+    requireScope(this.key, "map:read");
+    const device = this.deviceOf(words[0]);
+    const map = this.deps.campus.store.get();
+    const pose = this.deps.campus.navigator.poseOf(device.id);
+    const mission = this.deps.campus.navigator.missionOf(device.id);
+    const lines: string[] = [];
+    if (!pose || pose.source === "unknown") {
+      lines.push(`${device.name} does not know where it is. Say where it stands with: locate <place>`);
+    } else {
+      const level = map.levels.find((candidate) => candidate.id === pose.levelId)?.name ?? pose.levelId;
+      const place = map.places.find((candidate) => candidate.id === pose.placeId)?.name;
+      lines.push(`${device.name} is ${place ? `in ${place}` : "between places"}, ${level}, at x=${pose.x.toFixed(1)} m y=${pose.y.toFixed(1)} m, facing ${Math.round(pose.headingDeg)} degrees`);
+      lines.push(`Position ${Math.round(pose.confidence * 100)} % sure, from ${pose.source.replace("_", " ")}`);
+    }
+    if (mission) lines.push(`Mission to ${mission.placeName}: ${mission.status}${mission.message ? `, ${mission.message}` : ""}`);
+    if (!map.verified) lines.push("The map was read off the plans and has not been checked on site");
+    return lines;
+  }
+
+  private places(words: string[]): string[] {
+    requireScope(this.key, "map:read");
+    const map = this.deps.campus.store.get();
+    const filter = words.join(" ").toLowerCase();
+    const levels = new Map(map.levels.map((level) => [level.id, level]));
+    const lines = map.places
+      .filter((place) => !filter || [place.name, place.kind, ...(place.aliases ?? [])].some((text) => text.toLowerCase().includes(filter)) || (levels.get(place.levelId)?.name ?? "").toLowerCase().includes(filter))
+      .sort((a, b) => (levels.get(a.levelId)?.order ?? 0) - (levels.get(b.levelId)?.order ?? 0) || a.name.localeCompare(b.name))
+      .map((place) => `  ${place.name}  [${levels.get(place.levelId)?.name ?? place.levelId}, ${place.kind}${place.restricted ? ", restricted" : ""}]`);
+    if (lines.length === 0) return [`No place matches "${filter}"`];
+    return lines.length > MAX_LIST_LINES ? [...lines.slice(0, MAX_LIST_LINES), `  ... ${lines.length - MAX_LIST_LINES} more, narrow it with a word`] : lines;
+  }
+
+  private route(words: string[]): string[] {
+    requireScope(this.key, "map:read");
+    const device = this.deviceOf(undefined);
+    const map = this.deps.campus.store.get();
+    const place = findPlace(map, words.join(" "));
+    if (!place) throw new HttpError(404, "not_found", `The map has no place called "${words.join(" ")}", places lists them`);
+    const pose = this.deps.campus.navigator.poseOf(device.id);
+    if (!pose) throw new HttpError(409, "invalid_command", `${device.name} does not know where it is`);
+    const start = map.nodes.filter((node) => node.levelId === pose.levelId).sort((a, b) => Math.hypot(a.x - pose.x, a.y - pose.y) - Math.hypot(b.x - pose.x, b.y - pose.y))[0];
+    if (!start) throw new HttpError(409, "invalid_command", "The robot is not on a mapped level");
+    try {
+      const route = planRoute(map, start.id, place.nodeId);
+      return [`${route.lengthM} m to ${place.name}:`, ...route.steps.map((step) =>
+        step.kind === "drive" ? `  drive ${step.waypoints.length - 1} legs`
+          : step.kind === "door" ? `  door: ${step.name}${step.autonomous ? " (opened by the server)" : ""}`
+            : `  lift: ${step.name} to ${step.toLevelId}, needs help`)];
+    } catch (error) {
+      if (error instanceof NoRouteError) throw new HttpError(409, "invalid_command", error.message);
+      throw error;
+    }
+  }
+
+  private async goto(words: string[]): Promise<string[]> {
+    requireScope(this.key, "map:navigate");
+    requireScope(this.key, "devices:command");
+    requireAction(this.key, "follow_route");
+    const device = this.deviceOf(undefined);
+    const mission = await this.deps.campus.navigator.goto(device.id, words.join(" "), keyPrincipal(this.key), this.deps.doors);
+    this.deps.sessions.act(this.aiId, "command", "Device command", `goto ${mission.placeName} on ${device.name}`);
+    const route = mission.route!;
+    const doors = route.steps.filter((step) => step.kind === "door").length;
+    const lifts = route.steps.filter((step) => step.kind === "lift").length;
+    return [`${device.name} is on its way to ${mission.placeName}, ${route.lengthM} m${doors ? `, ${doors} door${doors > 1 ? "s" : ""}` : ""}${lifts ? `, ${lifts} lift${lifts > 1 ? "s" : ""} where it needs help` : ""}`, "where shows how it goes, stop ends it"];
+  }
+
+  private async locate(words: string[]): Promise<string[]> {
+    requireScope(this.key, "map:navigate");
+    requireScope(this.key, "devices:command");
+    const device = this.deviceOf(undefined);
+    const pose = await this.deps.campus.navigator.locate(device.id, { place: words.join(" ") }, keyPrincipal(this.key));
+    return [`${device.name} now stands at ${this.deps.campus.store.get().places.find((place) => place.id === pose.placeId)?.name ?? "the given place"}`];
+  }
+
+  private async lift(words: string[]): Promise<string[]> {
+    requireScope(this.key, "map:navigate");
+    const device = this.deviceOf(undefined);
+    const map = this.deps.campus.store.get();
+    const wanted = words.join(" ").toLowerCase();
+    const level = map.levels.find((candidate) => candidate.id.toLowerCase() === wanted || candidate.name.toLowerCase() === wanted);
+    if (!level) throw new HttpError(400, "invalid_command", `lift <level>, one of ${map.levels.map((candidate) => candidate.name).join(", ")}`);
+    const mission = await this.deps.campus.navigator.confirmLift(device.id, level.id, keyPrincipal(this.key));
+    return [`${device.name} is out of the lift on ${level.name}, ${mission.status}`];
   }
 
   private logLines([count]: string[]): string[] {

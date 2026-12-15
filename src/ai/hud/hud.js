@@ -12,7 +12,7 @@
   var STALE_MS = 4000;
   var TAP_WARNING_MS = 10000;
 
-  var state = { ui: {}, followed: null, cameras: [], selected: null, log: [], lastSeq: 0, lastFrameAt: 0, lastStatus: "NO SIGNAL" };
+  var state = { map: null, ui: {}, followed: null, cameras: [], selected: null, log: [], lastSeq: 0, lastFrameAt: 0, lastStatus: "NO SIGNAL" };
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -38,11 +38,12 @@
   var statusBig = el("div", "big");
   var statusSmall = el("div", "small", "System activated");
   // The kinds of thing the AI does, as tiles. A tile appears when used and goes again; the latest one is lit.
-  var ACTIVITY_TILES = { camera: "CAM", listen: "MIC", scan: "ENV", zoom: "ZOOM", voice: "VOX", command: "CMD", override: "KEY" };
+  var ACTIVITY_TILES = { camera: "CAM", listen: "MIC", scan: "ENV", zoom: "ZOOM", voice: "VOX", command: "CMD", override: "KEY", map: "MAP" };
   var tiles = el("div", "tiles");
   var tileOf = {};
   Object.keys(ACTIVITY_TILES).forEach(function (kind) {
     tileOf[kind] = el("div", "tile", ACTIVITY_TILES[kind]);
+    if (kind === "map") { tileOf[kind].onclick = function () { switchMap(); }; tileOf[kind].title = "Show or hide the minimap"; }
     tiles.appendChild(tileOf[kind]);
   });
   var statusDetail = el("div", "detail");
@@ -365,6 +366,77 @@
     });
   }
 
+  // The minimap of the building: one level drawn from the map, the robots and the way one takes. A tap on the MAP tile switches it.
+  var SVG = "http://www.w3.org/2000/svg";
+  var mapPanel = el("div", "panel minimap");
+  mapPanel.style.display = "none";
+  app.appendChild(mapPanel);
+  var drawnMap = "";
+  var KIND_FILL = { toilets: "#2c6a8a", lift: "#7a5cff", stairs: "#4a4a6a", technical: "#5a3a3a", entrance: "#2f7d52", outdoor: "#22303a" };
+
+  function svg(tag, attributes, text) {
+    var node = document.createElementNS(SVG, tag);
+    Object.keys(attributes || {}).forEach(function (name) { node.setAttribute(name, attributes[name]); });
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function switchMap(levelId) {
+    fetch("/api/ai/" + aiId + "/view/minimap", { method: "POST", headers: { "X-View-Token": token, "content-type": "application/json" }, body: JSON.stringify(levelId ? { levelId: levelId } : {}) });
+  }
+
+  function drawMap(map) {
+    mapPanel.textContent = "";
+    var tabs = el("div", "maptabs");
+    map.levels.forEach(function (level) {
+      var tab = el("span", "maptab" + (level.id === map.levelId ? " on" : ""), level.id);
+      tab.title = level.name;
+      tab.onclick = function () { switchMap(level.id); };
+      tabs.appendChild(tab);
+    });
+    mapPanel.appendChild(el("h2", "", "Map"));
+    mapPanel.appendChild(tabs);
+    var h = map.bounds.maxY;
+    var picture = svg("svg", { viewBox: "0 0 " + map.bounds.maxX + " " + h, class: "mapsvg" });
+    var flip = function (point) { return point[0] + "," + (h - point[1]); };
+    map.places.forEach(function (place) {
+      picture.appendChild(svg("polygon", { points: place.polygon.map(flip).join(" "), fill: KIND_FILL[place.kind] || "#17506b", "fill-opacity": "0.55", stroke: "#5fd8ff", "stroke-width": "0.12" }));
+    });
+    map.places.forEach(function (place) {
+      var xs = place.polygon.map(function (point) { return point[0]; });
+      var ys = place.polygon.map(function (point) { return point[1]; });
+      var cx = (Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2;
+      var cy = (Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2;
+      var wide = Math.max.apply(null, xs) - Math.min.apply(null, xs);
+      if (wide > 5) picture.appendChild(svg("text", { x: cx, y: h - cy, "text-anchor": "middle", "font-size": "1.15", fill: "#e8fbff" }, place.name.length > 18 ? place.name.slice(0, 17) + "…" : place.name));
+    });
+    map.doors.forEach(function (door) {
+      var colour = door.kind === "open" ? "#5be37a" : door.kind === "manual" ? "#ffffff" : door.autonomous ? "#f2e65c" : "#ff9a3c";
+      picture.appendChild(svg("rect", { x: door.x - 0.35, y: h - door.y - 0.35, width: 0.7, height: 0.7, fill: colour }));
+    });
+    if (map.route) {
+      picture.appendChild(svg("polyline", { points: map.route.points.map(flip).join(" "), fill: "none", stroke: "#f2e65c", "stroke-width": "0.35", "stroke-dasharray": "0.8 0.5" }));
+    }
+    map.robots.forEach(function (robot) {
+      var group = svg("g", { transform: "translate(" + robot.x + "," + (h - robot.y) + ") rotate(" + (-robot.headingDeg) + ")" });
+      group.appendChild(svg("circle", { r: String(1.6 + (1 - robot.confidence) * 3), fill: "#ff3b5c", "fill-opacity": "0.18" }));
+      group.appendChild(svg("polygon", { points: "1.5,0 -1,0.9 -1,-0.9", fill: "#ff3b5c", stroke: "#fff", "stroke-width": "0.15" }));
+      picture.appendChild(group);
+    });
+    mapPanel.appendChild(picture);
+    var caption = map.robots.length ? map.robots.map(function (robot) { return robot.name + " " + Math.round(robot.confidence * 100) + "%"; }).join(", ") : "No robot knows where it is";
+    if (map.route) caption += " > " + map.route.toName;
+    mapPanel.appendChild(el("div", "mapcaption", caption));
+  }
+
+  function renderMap() {
+    var signature = JSON.stringify(state.map);
+    if (signature === drawnMap) return;
+    drawnMap = signature;
+    mapPanel.style.display = state.map ? "block" : "none";
+    if (state.map) drawMap(state.map);
+  }
+
   // The panels are only built again when what they show changed, not 30 times a second.
   function renderUi() {
     var ui = state.ui;
@@ -376,8 +448,8 @@
     var activity = isRecent(ui.activity, ACTIVITY_MS) ? ui.activity : null;
     var used = ui.used || {};
     Object.keys(tileOf).forEach(function (kind) {
-      tileOf[kind].style.display = used[kind] && Date.now() - Date.parse(used[kind]) < ACTIVITY_MS ? "grid" : "none";
-      tileOf[kind].classList.toggle("on", Boolean(activity) && activity.kind === kind);
+      tileOf[kind].style.display = kind === "map" || (used[kind] && Date.now() - Date.parse(used[kind]) < ACTIVITY_MS) ? "grid" : "none";
+      tileOf[kind].classList.toggle("on", kind === "map" ? Boolean(state.map) : Boolean(activity) && activity.kind === kind);
     });
     if (activity) statusBig.textContent = activity.title;
     statusDetail.textContent = activity ? activity.detail : "";
@@ -518,7 +590,7 @@
   // The next request waits for the answer to the last one, so a slow link lowers the rate instead of piling up requests.
   function pollFrames() {
     get("/view/frames")
-      .then(function (answer) { state.cameras = answer.cameras; state.ui = answer.ui || {}; followFocus(); renderVoice(answer.voice); })
+      .then(function (answer) { state.cameras = answer.cameras; state.ui = answer.ui || {}; state.map = answer.map || null; renderMap(); followFocus(); renderVoice(answer.voice); })
       .catch(function () { state.cameras = []; renderVoice(null); })
       .then(function () { render(); setTimeout(pollFrames, FRAME_MS); });
   }

@@ -1,0 +1,3964 @@
+{
+ "id": "marseille-adriana",
+ "name": "Marseille Adriana",
+ "version": 2,
+ "verified": false,
+ "source": "Plans 5-1, 5-2 et 5-3, Tragin architectes, état futur, 1:100, 23/02/2023",
+ "levels": [
+  {
+   "id": "G",
+   "name": "Rez-de-chaussée",
+   "order": 0,
+   "image": "/campus/g.png",
+   "bounds": {
+    "minX": 0,
+    "minY": 0,
+    "maxX": 59.97,
+    "maxY": 61.03
+   }
+  },
+  {
+   "id": "L1",
+   "name": "1er étage",
+   "order": 1,
+   "image": "/campus/l1.png",
+   "bounds": {
+    "minX": 0,
+    "minY": 0,
+    "maxX": 66.67,
+    "maxY": 58.56
+   }
+  },
+  {
+   "id": "L2",
+   "name": "2ème étage",
+   "order": 2,
+   "image": "/campus/l2.png",
+   "bounds": {
+    "minX": 0,
+    "minY": 0,
+    "maxX": 28.57,
+    "maxY": 32.1
+   }
+  }
+ ],
+ "places": [
+  {
+   "id": "G:lift-ouest",
+   "name": "Ascenseurs ouest (rez-de-chaussée)",
+   "aliases": [
+    "ascenseur ouest"
+   ],
+   "kind": "lift",
+   "levelId": "G",
+   "nodeId": "G:west:8",
+   "polygon": [
+    [
+     18.7,
+     31.04
+    ],
+    [
+     26.81,
+     31.04
+    ],
+    [
+     27.52,
+     27.16
+    ],
+    [
+     19.76,
+     27.16
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "G:lift-est",
+   "name": "Ascenseurs est (rez-de-chaussée)",
+   "aliases": [
+    "ascenseur est"
+   ],
+   "kind": "lift",
+   "levelId": "G",
+   "nodeId": "G:east:11",
+   "polygon": [
+    [
+     49.74,
+     34.57
+    ],
+    [
+     55.03,
+     33.87
+    ],
+    [
+     54.68,
+     31.04
+    ],
+    [
+     50.09,
+     31.4
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "G:esc-e",
+   "name": "Escalier E (rez-de-chaussée)",
+   "aliases": [],
+   "kind": "stairs",
+   "levelId": "G",
+   "nodeId": "G:stairE:1",
+   "polygon": [
+    [
+     4.94,
+     44.24
+    ],
+    [
+     11.68,
+     47.59
+    ],
+    [
+     13.41,
+     43.67
+    ],
+    [
+     12.17,
+     43.04
+    ],
+    [
+     8.36,
+     41.03
+    ],
+    [
+     5.54,
+     39.41
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "G:esc-a",
+   "name": "Escalier A (rez-de-chaussée)",
+   "aliases": [],
+   "kind": "stairs",
+   "levelId": "G",
+   "nodeId": "G:hall:3",
+   "polygon": [
+    [
+     13.86,
+     29.28
+    ],
+    [
+     17.53,
+     27.87
+    ],
+    [
+     17.64,
+     25.75
+    ],
+    [
+     14.82,
+     25.75
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "G:esc-cd",
+   "name": "Escaliers C et D (rez-de-chaussée)",
+   "aliases": [],
+   "kind": "stairs",
+   "levelId": "G",
+   "nodeId": "G:east:10",
+   "polygon": [
+    [
+     53.27,
+     32.81
+    ],
+    [
+     58.21,
+     32.46
+    ],
+    [
+     56.44,
+     25.05
+    ],
+    [
+     51.86,
+     25.05
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "G:sortie-1",
+   "name": "Entrée principale étudiants",
+   "aliases": [
+    "entree principale",
+    "sortie 1",
+    "entree"
+   ],
+   "kind": "entrance",
+   "levelId": "G",
+   "nodeId": "G:stem:0",
+   "polygon": [
+    [
+     40.22,
+     4.59
+    ],
+    [
+     43.74,
+     3.17
+    ],
+    [
+     43.04,
+     1.76
+    ],
+    [
+     39.51,
+     2.47
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "G:sortie-3",
+   "name": "Sortie 3 côté Ionis",
+   "aliases": [
+    "sortie 3"
+   ],
+   "kind": "entrance",
+   "levelId": "G",
+   "nodeId": "G:hallSouth:2",
+   "polygon": [
+    [
+     10.94,
+     22.93
+    ],
+    [
+     13.05,
+     22.58
+    ],
+    [
+     12.7,
+     21.17
+    ],
+    [
+     10.58,
+     21.52
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "G:hall-ionis",
+   "name": "Hall Ionis",
+   "aliases": [
+    "hall",
+    "hall ionis",
+    "accueil ionis"
+   ],
+   "kind": "room",
+   "levelId": "G",
+   "nodeId": "G:hall-ionis:in",
+   "areaM2": 115.19,
+   "polygon": [
+    [
+     5.36,
+     39.3
+    ],
+    [
+     8.36,
+     41.03
+    ],
+    [
+     11.89,
+     42.65
+    ],
+    [
+     13.9,
+     41.95
+    ],
+    [
+     16.44,
+     36.69
+    ],
+    [
+     12.7,
+     35.81
+    ],
+    [
+     17.32,
+     26.21
+    ],
+    [
+     17.11,
+     25.58
+    ],
+    [
+     14.46,
+     24.34
+    ],
+    [
+     12.59,
+     21.38
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "G:local-cta",
+   "name": "Local CTA rez-de-chaussée",
+   "aliases": [
+    "cta"
+   ],
+   "kind": "technical",
+   "levelId": "G",
+   "nodeId": "G:local-cta:in",
+   "areaM2": 159.58,
+   "polygon": [
+    [
+     2.12,
+     59.27
+    ],
+    [
+     14.96,
+     58.49
+    ],
+    [
+     14.82,
+     48.47
+    ],
+    [
+     11.68,
+     47.59
+    ],
+    [
+     4.41,
+     44.45
+    ],
+    [
+     1.76,
+     52.92
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "G:accueil",
+   "name": "Hall d'accueil",
+   "aliases": [
+    "accueil",
+    "hall d accueil",
+    "reception"
+   ],
+   "kind": "entrance",
+   "levelId": "G",
+   "nodeId": "G:accueil:in",
+   "polygon": [
+    [
+     31.93,
+     16.4
+    ],
+    [
+     38.98,
+     17.46
+    ],
+    [
+     40.57,
+     9.52
+    ],
+    [
+     42.33,
+     4.59
+    ],
+    [
+     34.57,
+     6.7
+    ],
+    [
+     32.1,
+     11.29
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "G:local-menage",
+   "name": "Local ménage",
+   "aliases": [
+    "menage"
+   ],
+   "kind": "technical",
+   "levelId": "G",
+   "nodeId": "G:local-menage:in",
+   "polygon": [
+    [
+     39.51,
+     18.77
+    ],
+    [
+     42.51,
+     18.77
+    ],
+    [
+     42.51,
+     16.58
+    ],
+    [
+     38.81,
+     16.4
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "G:local-ssi",
+   "name": "Local SSI",
+   "aliases": [
+    "ssi"
+   ],
+   "kind": "technical",
+   "levelId": "G",
+   "nodeId": "G:local-ssi:in",
+   "polygon": [
+    [
+     39.23,
+     16.23
+    ],
+    [
+     42.51,
+     16.4
+    ],
+    [
+     42.69,
+     14.11
+    ],
+    [
+     38.98,
+     14.11
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "G:poste-securite",
+   "name": "Poste de sécurité",
+   "aliases": [
+    "securite",
+    "poste securite"
+   ],
+   "kind": "room",
+   "levelId": "G",
+   "nodeId": "G:poste-securite:in",
+   "polygon": [
+    [
+     39.16,
+     13.93
+    ],
+    [
+     42.69,
+     14.04
+    ],
+    [
+     43.74,
+     11.99
+    ],
+    [
+     39.51,
+     11.64
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "G:wc-ouest",
+   "name": "Sanitaires du rez-de-chaussée",
+   "aliases": [
+    "wc",
+    "toilettes",
+    "sanitaires"
+   ],
+   "kind": "toilets",
+   "levelId": "G",
+   "nodeId": "G:wc-ouest:in",
+   "polygon": [
+    [
+     18.27,
+     23.74
+    ],
+    [
+     26.21,
+     26.81
+    ],
+    [
+     27.94,
+     20.81
+    ],
+    [
+     23.28,
+     18.52
+    ],
+    [
+     20.81,
+     18.52
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "G:rue",
+   "name": "Devant l'entrée principale",
+   "aliases": [
+    "rue",
+    "dehors"
+   ],
+   "kind": "outdoor",
+   "levelId": "G",
+   "nodeId": "G:rue",
+   "polygon": [
+    [
+     40.92,
+     1.76
+    ],
+    [
+     45.16,
+     0.71
+    ],
+    [
+     44.45,
+     -1.06
+    ],
+    [
+     40.57,
+     0
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:lift-ouest",
+   "name": "Ascenseurs ouest (1er étage)",
+   "aliases": [
+    "ascenseur ouest"
+   ],
+   "kind": "lift",
+   "levelId": "L1",
+   "nodeId": "L1:lobbyWest:5",
+   "polygon": [
+    [
+     21.52,
+     27.87
+    ],
+    [
+     24.69,
+     28.57
+    ],
+    [
+     25.05,
+     24.34
+    ],
+    [
+     22.22,
+     23.99
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:lift-est",
+   "name": "Ascenseurs est (1er étage)",
+   "aliases": [
+    "ascenseur est"
+   ],
+   "kind": "lift",
+   "levelId": "L1",
+   "nodeId": "L1:eastCore:7",
+   "polygon": [
+    [
+     50.8,
+     31.75
+    ],
+    [
+     55.03,
+     30.69
+    ],
+    [
+     54.68,
+     27.87
+    ],
+    [
+     51.15,
+     28.22
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:esc-e",
+   "name": "Escalier E (1er étage)",
+   "aliases": [],
+   "kind": "stairs",
+   "levelId": "L1",
+   "nodeId": "L1:north:2",
+   "polygon": [
+    [
+     8.47,
+     43.39
+    ],
+    [
+     13.05,
+     44.45
+    ],
+    [
+     13.76,
+     40.57
+    ],
+    [
+     9.88,
+     38.81
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:esc-ab",
+   "name": "Escaliers A et B (1er étage)",
+   "aliases": [],
+   "kind": "stairs",
+   "levelId": "L1",
+   "nodeId": "L1:esc-ab",
+   "polygon": [
+    [
+     17.64,
+     32.46
+    ],
+    [
+     21.17,
+     31.57
+    ],
+    [
+     21.52,
+     23.64
+    ],
+    [
+     17.64,
+     23.28
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:esc-cd",
+   "name": "Escaliers C et D (1er étage)",
+   "aliases": [],
+   "kind": "stairs",
+   "levelId": "L1",
+   "nodeId": "L1:eastCore:5",
+   "polygon": [
+    [
+     54.68,
+     28.22
+    ],
+    [
+     58.56,
+     28.22
+    ],
+    [
+     56.44,
+     21.87
+    ],
+    [
+     53.97,
+     21.52
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:labo",
+   "name": "Grand labo",
+   "aliases": [
+    "labo"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:labo:in",
+   "areaM2": 77.5,
+   "polygon": [
+    [
+     2.82,
+     50.16
+    ],
+    [
+     11.78,
+     50.09
+    ],
+    [
+     13.97,
+     45.23
+    ],
+    [
+     14.11,
+     44.45
+    ],
+    [
+     12.45,
+     44.59
+    ],
+    [
+     8.82,
+     42.9
+    ],
+    [
+     7.55,
+     42.33
+    ],
+    [
+     3.46,
+     40.39
+    ],
+    [
+     2.01,
+     42.83
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:serveur",
+   "name": "Local serveur",
+   "aliases": [
+    "serveur"
+   ],
+   "kind": "technical",
+   "levelId": "L1",
+   "nodeId": "L1:serveur:in",
+   "areaM2": 10.53,
+   "polygon": [
+    [
+     11.78,
+     50.09
+    ],
+    [
+     15.8,
+     50.16
+    ],
+    [
+     15.45,
+     46.92
+    ],
+    [
+     14.11,
+     45.16
+    ],
+    [
+     13.97,
+     45.23
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:mezz-cta",
+   "name": "Mezzanine CTA",
+   "aliases": [
+    "mezzanine"
+   ],
+   "kind": "technical",
+   "levelId": "L1",
+   "nodeId": "L1:mezz-cta:in",
+   "areaM2": 53.93,
+   "polygon": [
+    [
+     2.89,
+     56.48
+    ],
+    [
+     16.12,
+     55.24
+    ],
+    [
+     15.8,
+     50.2
+    ],
+    [
+     2.5,
+     50.66
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:ped-1-3",
+   "name": "Pédagogie 1.3",
+   "aliases": [
+    "salle 1.3",
+    "1.3"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:ped-1-3:in",
+   "areaM2": 56.85,
+   "polygon": [
+    [
+     4.83,
+     36.97
+    ],
+    [
+     10.23,
+     37.18
+    ],
+    [
+     11.36,
+     33.87
+    ],
+    [
+     12.24,
+     31.96
+    ],
+    [
+     13.9,
+     28.47
+    ],
+    [
+     14.32,
+     27.55
+    ],
+    [
+     13.69,
+     27.27
+    ],
+    [
+     14.43,
+     25.68
+    ],
+    [
+     11.11,
+     23.85
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:ped-1-4",
+   "name": "Pédagogie 1.4",
+   "aliases": [
+    "salle 1.4",
+    "1.4"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:ped-1-4:in",
+   "areaM2": 35.64,
+   "polygon": [
+    [
+     11.15,
+     23.85
+    ],
+    [
+     14.5,
+     25.61
+    ],
+    [
+     14.89,
+     24.8
+    ],
+    [
+     15.31,
+     23.92
+    ],
+    [
+     17.6,
+     19.05
+    ],
+    [
+     18.63,
+     18.34
+    ],
+    [
+     14.78,
+     16.51
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:bur-1-5",
+   "name": "Bureau 1.5",
+   "aliases": [
+    "bureau 1.5",
+    "1.5"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:bur-1-5:in",
+   "areaM2": 15.7,
+   "polygon": [
+    [
+     14.78,
+     16.51
+    ],
+    [
+     18.63,
+     18.34
+    ],
+    [
+     19.79,
+     15.95
+    ],
+    [
+     20.25,
+     15.1
+    ],
+    [
+     17.71,
+     13.83
+    ],
+    [
+     16.02,
+     13.76
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:ped-1-6a",
+   "name": "Pédagogie 1.6 ouest",
+   "aliases": [
+    "salle 1.6 ouest",
+    "1.6 ouest"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:ped-1-6a:in",
+   "areaM2": 60.61,
+   "polygon": [
+    [
+     16.02,
+     13.76
+    ],
+    [
+     17.71,
+     13.83
+    ],
+    [
+     20.25,
+     15.1
+    ],
+    [
+     20.81,
+     13.93
+    ],
+    [
+     21.31,
+     12.98
+    ],
+    [
+     23.14,
+     8.89
+    ],
+    [
+     23.49,
+     7.97
+    ],
+    [
+     25.58,
+     3.7
+    ],
+    [
+     26.32,
+     2.12
+    ],
+    [
+     21.24,
+     1.94
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:ped-1-6b",
+   "name": "Pédagogie 1.6 centre",
+   "aliases": [
+    "salle 1.6 centre",
+    "1.6 centre"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:ped-1-6b:in",
+   "areaM2": 93.27,
+   "polygon": [
+    [
+     21.94,
+     15.45
+    ],
+    [
+     25.29,
+     17.22
+    ],
+    [
+     26.71,
+     17.92
+    ],
+    [
+     31.26,
+     19.9
+    ],
+    [
+     32.88,
+     16.05
+    ],
+    [
+     36.09,
+     9.07
+    ],
+    [
+     35.74,
+     8.71
+    ],
+    [
+     33.06,
+     7.51
+    ],
+    [
+     29.56,
+     8.64
+    ],
+    [
+     22.75,
+     13.62
+    ],
+    [
+     22.33,
+     14.64
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:convivialite",
+   "name": "Espace convivialité",
+   "aliases": [
+    "convivialite",
+    "espace de convivialité"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:convivialite:in",
+   "areaM2": 59.2,
+   "polygon": [
+    [
+     23.35,
+     8.54
+    ],
+    [
+     29.56,
+     8.54
+    ],
+    [
+     33.09,
+     7.41
+    ],
+    [
+     35.7,
+     8.71
+    ],
+    [
+     37.04,
+     7.16
+    ],
+    [
+     26.32,
+     2.12
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:bur-1-2",
+   "name": "Bureau 1.2",
+   "aliases": [
+    "bureau 1.2",
+    "1.2"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:bur-1-2:in",
+   "areaM2": 33.67,
+   "polygon": [
+    [
+     17.99,
+     37.32
+    ],
+    [
+     23.81,
+     37.22
+    ],
+    [
+     24.62,
+     31.93
+    ],
+    [
+     20.67,
+     30.44
+    ],
+    [
+     20.46,
+     31.86
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:bur-1-12",
+   "name": "Bureau 1.12",
+   "aliases": [
+    "bureau 1.12",
+    "1.12"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:bur-1-12:in",
+   "areaM2": 18.66,
+   "polygon": [
+    [
+     23.18,
+     25.82
+    ],
+    [
+     28.12,
+     26.81
+    ],
+    [
+     29.21,
+     23.99
+    ],
+    [
+     25.01,
+     21.98
+    ],
+    [
+     24.34,
+     23.14
+    ],
+    [
+     23.57,
+     24.69
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:ped-1-11",
+   "name": "Pédagogie 1.11",
+   "aliases": [
+    "salle 1.11",
+    "1.11"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:ped-1-11:in",
+   "areaM2": 19.62,
+   "polygon": [
+    [
+     24.98,
+     21.94
+    ],
+    [
+     29.21,
+     23.99
+    ],
+    [
+     31.26,
+     19.9
+    ],
+    [
+     26.71,
+     17.92
+    ],
+    [
+     26.35,
+     18.98
+    ],
+    [
+     25.4,
+     20.92
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:ped-1-7",
+   "name": "Pédagogie 1.7",
+   "aliases": [
+    "salle 1.7",
+    "1.7"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:ped-1-7:in",
+   "areaM2": 89.22,
+   "polygon": [
+    [
+     32.91,
+     16.12
+    ],
+    [
+     41.56,
+     20.46
+    ],
+    [
+     42.51,
+     21.66
+    ],
+    [
+     44.56,
+     21.73
+    ],
+    [
+     46.46,
+     20.21
+    ],
+    [
+     45.93,
+     18.27
+    ],
+    [
+     45.44,
+     17.64
+    ],
+    [
+     43,
+     14.57
+    ],
+    [
+     43.32,
+     12.35
+    ],
+    [
+     38.35,
+     10.02
+    ],
+    [
+     36.19,
+     9.03
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:ped-1-8",
+   "name": "Pédagogie 1.8",
+   "aliases": [
+    "salle 1.8",
+    "1.8"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:ped-1-8:in",
+   "areaM2": 47.18,
+   "polygon": [
+    [
+     49.6,
+     30.87
+    ],
+    [
+     53.52,
+     27.83
+    ],
+    [
+     48.54,
+     21.2
+    ],
+    [
+     46.53,
+     20.18
+    ],
+    [
+     44.56,
+     21.73
+    ],
+    [
+     44.03,
+     23.46
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:agrement",
+   "name": "Espace agrément 1.10",
+   "aliases": [
+    "agrement",
+    "espace agrement"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:agrement:in",
+   "areaM2": 14.94,
+   "polygon": [
+    [
+     43.11,
+     14.39
+    ],
+    [
+     45.72,
+     14.18
+    ],
+    [
+     45.72,
+     10.58
+    ],
+    [
+     42.33,
+     10.58
+    ],
+    [
+     43.32,
+     12.28
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:bur-1-9",
+   "name": "Bureaux 1.9",
+   "aliases": [
+    "bureaux 1.9",
+    "1.9"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:bur-1-9:in",
+   "areaM2": 40.33,
+   "polygon": [
+    [
+     52.35,
+     14.6
+    ],
+    [
+     54.33,
+     16.23
+    ],
+    [
+     56.44,
+     17.64
+    ],
+    [
+     55.1,
+     11.71
+    ],
+    [
+     52.32,
+     6.91
+    ],
+    [
+     50.31,
+     6.42
+    ],
+    [
+     48.65,
+     9.95
+    ],
+    [
+     49.32,
+     10.76
+    ],
+    [
+     50.41,
+     12.17
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:bur-1-10",
+   "name": "Bureaux 1.10",
+   "aliases": [
+    "bureaux 1.10"
+   ],
+   "kind": "room",
+   "levelId": "L1",
+   "nodeId": "L1:bur-1-10:in",
+   "areaM2": 14.06,
+   "polygon": [
+    [
+     47.1,
+     9.52
+    ],
+    [
+     48.65,
+     9.95
+    ],
+    [
+     50.31,
+     6.42
+    ],
+    [
+     47.27,
+     5.64
+    ],
+    [
+     45.86,
+     7.06
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:local-cta",
+   "name": "Local CTA 1er étage",
+   "aliases": [
+    "cta"
+   ],
+   "kind": "technical",
+   "levelId": "L1",
+   "nodeId": "L1:local-cta:in",
+   "areaM2": 94.83,
+   "polygon": [
+    [
+     57.86,
+     28.22
+    ],
+    [
+     64.21,
+     28.57
+    ],
+    [
+     64.91,
+     20.81
+    ],
+    [
+     57.86,
+     19.4
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:wc-ouest",
+   "name": "Sanitaires 1er étage ouest",
+   "aliases": [
+    "wc ouest 1er"
+   ],
+   "kind": "toilets",
+   "levelId": "L1",
+   "nodeId": "L1:wc-ouest:in",
+   "polygon": [
+    [
+     19.4,
+     20.92
+    ],
+    [
+     22.75,
+     22.51
+    ],
+    [
+     25.29,
+     17.36
+    ],
+    [
+     21.87,
+     15.63
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L1:wc-est",
+   "name": "Sanitaires 1er étage est",
+   "aliases": [
+    "wc est 1er"
+   ],
+   "kind": "toilets",
+   "levelId": "L1",
+   "nodeId": "L1:wc-est:in",
+   "polygon": [
+    [
+     47.1,
+     16.58
+    ],
+    [
+     49.04,
+     20.81
+    ],
+    [
+     53.8,
+     18.98
+    ],
+    [
+     52.03,
+     12.7
+    ],
+    [
+     49.04,
+     12.52
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:wc-nord",
+   "name": "Sanitaires 1er étage nord",
+   "aliases": [
+    "wc nord 1er"
+   ],
+   "kind": "toilets",
+   "levelId": "L1",
+   "nodeId": "L1:wc-nord:in",
+   "polygon": [
+    [
+     11.11,
+     40.22
+    ],
+    [
+     14.11,
+     40.92
+    ],
+    [
+     14.64,
+     35.63
+    ],
+    [
+     11.64,
+     35.1
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L2:lift-ouest",
+   "name": "Ascenseurs ouest (2ème étage)",
+   "aliases": [
+    "ascenseur ouest"
+   ],
+   "kind": "lift",
+   "levelId": "L2",
+   "nodeId": "L2:lift-ouest",
+   "polygon": [
+    [
+     22.58,
+     4.23
+    ],
+    [
+     26.63,
+     4.59
+    ],
+    [
+     26.81,
+     1.94
+    ],
+    [
+     22.93,
+     1.76
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L2:esc-b",
+   "name": "Palier de l'escalier B (2ème étage)",
+   "aliases": [],
+   "kind": "stairs",
+   "levelId": "L2",
+   "nodeId": "L2:esc-b",
+   "polygon": [
+    [
+     16.58,
+     12.35
+    ],
+    [
+     18.7,
+     11.99
+    ],
+    [
+     18.7,
+     10.23
+    ],
+    [
+     16.58,
+     10.23
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L2:ped-2-4",
+   "name": "Pédagogie 2.4",
+   "aliases": [
+    "salle 2.4",
+    "2.4"
+   ],
+   "kind": "room",
+   "levelId": "L2",
+   "nodeId": "L2:ped-2-4:in",
+   "areaM2": 37.12,
+   "polygon": [
+    [
+     2.82,
+     30.16
+    ],
+    [
+     10.23,
+     29.7
+    ],
+    [
+     12.7,
+     24.62
+    ],
+    [
+     10.23,
+     24.48
+    ],
+    [
+     7.51,
+     24.94
+    ],
+    [
+     4.62,
+     25.15
+    ],
+    [
+     2.58,
+     25.29
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L2:ped-2-3",
+   "name": "Pédagogie 2.3",
+   "aliases": [
+    "salle 2.3",
+    "2.3"
+   ],
+   "kind": "room",
+   "levelId": "L2",
+   "nodeId": "L2:ped-2-3:in",
+   "areaM2": 41.58,
+   "polygon": [
+    [
+     2.58,
+     25.29
+    ],
+    [
+     4.62,
+     25.15
+    ],
+    [
+     7.51,
+     24.94
+    ],
+    [
+     9.88,
+     24.52
+    ],
+    [
+     10.72,
+     22.79
+    ],
+    [
+     11.36,
+     21.48
+    ],
+    [
+     11.64,
+     20.92
+    ],
+    [
+     10.94,
+     20.53
+    ],
+    [
+     10.12,
+     20.21
+    ],
+    [
+     9.38,
+     19.83
+    ],
+    [
+     7.51,
+     19.9
+    ],
+    [
+     4.44,
+     19.97
+    ],
+    [
+     2.05,
+     19.97
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L2:esp-agrement-2",
+   "name": "Espace agrément 2.4",
+   "aliases": [
+    "agrement 2",
+    "espace agrement 2"
+   ],
+   "kind": "room",
+   "levelId": "L2",
+   "nodeId": "L2:esp-agrement-2:in",
+   "areaM2": 46.35,
+   "polygon": [
+    [
+     1.98,
+     19.76
+    ],
+    [
+     4.44,
+     19.97
+    ],
+    [
+     7.51,
+     19.68
+    ],
+    [
+     9.38,
+     19.83
+    ],
+    [
+     10.23,
+     18.34
+    ],
+    [
+     10.65,
+     15.66
+    ],
+    [
+     9.1,
+     14.89
+    ],
+    [
+     8.04,
+     14.96
+    ],
+    [
+     5.29,
+     15.1
+    ],
+    [
+     4.06,
+     14.92
+    ],
+    [
+     3.46,
+     16.4
+    ],
+    [
+     1.87,
+     19.3
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L2:ped-2-2",
+   "name": "Pédagogie 2.2",
+   "aliases": [
+    "salle 2.2",
+    "2.2"
+   ],
+   "kind": "room",
+   "levelId": "L2",
+   "nodeId": "L2:ped-2-2:in",
+   "areaM2": 54.69,
+   "polygon": [
+    [
+     4.06,
+     14.92
+    ],
+    [
+     5.29,
+     15.17
+    ],
+    [
+     8.11,
+     14.96
+    ],
+    [
+     8.89,
+     14.92
+    ],
+    [
+     11.18,
+     10.41
+    ],
+    [
+     11.64,
+     9.52
+    ],
+    [
+     12.52,
+     7.58
+    ],
+    [
+     13.05,
+     6.81
+    ],
+    [
+     13.3,
+     5.93
+    ],
+    [
+     12.77,
+     5.57
+    ],
+    [
+     13.58,
+     3.7
+    ],
+    [
+     10.23,
+     2.12
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L2:rgt",
+   "name": "Local RGT",
+   "aliases": [
+    "rgt"
+   ],
+   "kind": "technical",
+   "levelId": "L2",
+   "nodeId": "L2:rgt:in",
+   "areaM2": 4.1,
+   "polygon": [
+    [
+     12.77,
+     5.57
+    ],
+    [
+     14.01,
+     5.57
+    ],
+    [
+     15.7,
+     4.69
+    ],
+    [
+     13.58,
+     3.7
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L2:bur-2-1",
+   "name": "Bureau 2.1",
+   "aliases": [
+    "bureau 2.1",
+    "2.1"
+   ],
+   "kind": "room",
+   "levelId": "L2",
+   "nodeId": "L2:bur-2-1:in",
+   "areaM2": 33.56,
+   "polygon": [
+    [
+     17.92,
+     13.33
+    ],
+    [
+     17.14,
+     14.89
+    ],
+    [
+     22.58,
+     14.46
+    ],
+    [
+     23.53,
+     12.17
+    ],
+    [
+     25.05,
+     9.28
+    ],
+    [
+     25.29,
+     8.82
+    ],
+    [
+     20.64,
+     7.06
+    ],
+    [
+     20.28,
+     8.47
+    ]
+   ],
+   "approximate": false
+  },
+  {
+   "id": "L2:wc-2",
+   "name": "Sanitaires 2ème étage",
+   "aliases": [
+    "wc 2eme"
+   ],
+   "kind": "toilets",
+   "levelId": "L2",
+   "nodeId": "L2:wc-2:in",
+   "polygon": [
+    [
+     10.58,
+     15.63
+    ],
+    [
+     13.12,
+     17.74
+    ],
+    [
+     15.87,
+     13.16
+    ],
+    [
+     12.7,
+     11.29
+    ]
+   ],
+   "approximate": true
+  }
+ ],
+ "nodes": [
+  {
+   "id": "G:stem:0",
+   "levelId": "G",
+   "x": 41.27,
+   "y": 4.41
+  },
+  {
+   "id": "G:stem:1",
+   "levelId": "G",
+   "x": 38.1,
+   "y": 6.35
+  },
+  {
+   "id": "G:stem:2",
+   "levelId": "G",
+   "x": 34.22,
+   "y": 9.52
+  },
+  {
+   "id": "G:stem:3",
+   "levelId": "G",
+   "x": 33.34,
+   "y": 13.05
+  },
+  {
+   "id": "G:stem:4",
+   "levelId": "G",
+   "x": 32.63,
+   "y": 16.58
+  },
+  {
+   "id": "G:west:1",
+   "levelId": "G",
+   "x": 30.34,
+   "y": 18.52
+  },
+  {
+   "id": "G:west:2",
+   "levelId": "G",
+   "x": 29.46,
+   "y": 20.81
+  },
+  {
+   "id": "G:west:3",
+   "levelId": "G",
+   "x": 28.57,
+   "y": 23.64
+  },
+  {
+   "id": "G:west:4",
+   "levelId": "G",
+   "x": 27.69,
+   "y": 25.4
+  },
+  {
+   "id": "G:west:5",
+   "levelId": "G",
+   "x": 26.46,
+   "y": 26.81
+  },
+  {
+   "id": "G:west:6",
+   "levelId": "G",
+   "x": 24.69,
+   "y": 27.34
+  },
+  {
+   "id": "G:west:7",
+   "levelId": "G",
+   "x": 23.28,
+   "y": 28.93
+  },
+  {
+   "id": "G:west:8",
+   "levelId": "G",
+   "x": 23.28,
+   "y": 30.34
+  },
+  {
+   "id": "G:east:1",
+   "levelId": "G",
+   "x": 33.87,
+   "y": 17.99
+  },
+  {
+   "id": "G:east:2",
+   "levelId": "G",
+   "x": 35.63,
+   "y": 18.87
+  },
+  {
+   "id": "G:east:3",
+   "levelId": "G",
+   "x": 38.81,
+   "y": 20.64
+  },
+  {
+   "id": "G:east:4",
+   "levelId": "G",
+   "x": 40.57,
+   "y": 21.87
+  },
+  {
+   "id": "G:east:5",
+   "levelId": "G",
+   "x": 42.33,
+   "y": 23.46
+  },
+  {
+   "id": "G:east:6",
+   "levelId": "G",
+   "x": 43.92,
+   "y": 25.4
+  },
+  {
+   "id": "G:east:7",
+   "levelId": "G",
+   "x": 45.33,
+   "y": 27.16
+  },
+  {
+   "id": "G:east:8",
+   "levelId": "G",
+   "x": 49.04,
+   "y": 28.93
+  },
+  {
+   "id": "G:east:9",
+   "levelId": "G",
+   "x": 50.98,
+   "y": 30.69
+  },
+  {
+   "id": "G:east:10",
+   "levelId": "G",
+   "x": 52.39,
+   "y": 32.46
+  },
+  {
+   "id": "G:east:11",
+   "levelId": "G",
+   "x": 51.86,
+   "y": 34.04
+  },
+  {
+   "id": "G:hall:1",
+   "levelId": "G",
+   "x": 21.52,
+   "y": 26.99
+  },
+  {
+   "id": "G:hall:2",
+   "levelId": "G",
+   "x": 19.05,
+   "y": 25.58
+  },
+  {
+   "id": "G:hall:3",
+   "levelId": "G",
+   "x": 16.05,
+   "y": 24.87
+  },
+  {
+   "id": "G:hall:4",
+   "levelId": "G",
+   "x": 14.11,
+   "y": 26.11
+  },
+  {
+   "id": "G:hall:5",
+   "levelId": "G",
+   "x": 12.7,
+   "y": 28.93
+  },
+  {
+   "id": "G:hall:6",
+   "levelId": "G",
+   "x": 10.94,
+   "y": 32.46
+  },
+  {
+   "id": "G:hallSouth:1",
+   "levelId": "G",
+   "x": 14.11,
+   "y": 23.64
+  },
+  {
+   "id": "G:hallSouth:2",
+   "levelId": "G",
+   "x": 12.17,
+   "y": 22.22
+  },
+  {
+   "id": "G:hallNorth:1",
+   "levelId": "G",
+   "x": 10.23,
+   "y": 36.69
+  },
+  {
+   "id": "G:hallNorth:2",
+   "levelId": "G",
+   "x": 8.47,
+   "y": 39.33
+  },
+  {
+   "id": "G:hallNorth:3",
+   "levelId": "G",
+   "x": 7.66,
+   "y": 40.39
+  },
+  {
+   "id": "G:stairE:1",
+   "levelId": "G",
+   "x": 9.17,
+   "y": 42.33
+  },
+  {
+   "id": "G:lobbyNorth:1",
+   "levelId": "G",
+   "x": 20.28,
+   "y": 30.34
+  },
+  {
+   "id": "G:lobbyNorth:2",
+   "levelId": "G",
+   "x": 19.58,
+   "y": 32.46
+  },
+  {
+   "id": "G:lobbyNorth:3",
+   "levelId": "G",
+   "x": 19.05,
+   "y": 34.22
+  },
+  {
+   "id": "G:lobbyNorth:4",
+   "levelId": "G",
+   "x": 19.05,
+   "y": 35.98
+  },
+  {
+   "id": "G:lobbyNorth:5",
+   "levelId": "G",
+   "x": 17.46,
+   "y": 36.51
+  },
+  {
+   "id": "G:lobbyNorth:6",
+   "levelId": "G",
+   "x": 16.86,
+   "y": 37.75
+  },
+  {
+   "id": "G:lobbyNorth:7",
+   "levelId": "G",
+   "x": 16.4,
+   "y": 38.98
+  },
+  {
+   "id": "G:lobbyNorth:8",
+   "levelId": "G",
+   "x": 15.87,
+   "y": 40.22
+  },
+  {
+   "id": "G:lobbyNorth:9",
+   "levelId": "G",
+   "x": 15.24,
+   "y": 41.27
+  },
+  {
+   "id": "G:lobbyNorth:10",
+   "levelId": "G",
+   "x": 14.53,
+   "y": 43.04
+  },
+  {
+   "id": "G:lobbyNorth:11",
+   "levelId": "G",
+   "x": 13.72,
+   "y": 44.8
+  },
+  {
+   "id": "G:lobbyNorth:12",
+   "levelId": "G",
+   "x": 13.23,
+   "y": 46.57
+  },
+  {
+   "id": "G:lobbyNorth:13",
+   "levelId": "G",
+   "x": 12.91,
+   "y": 47.45
+  },
+  {
+   "id": "G:hall-ionis:in",
+   "levelId": "G",
+   "x": 9.88,
+   "y": 37.85
+  },
+  {
+   "id": "G:local-cta:in",
+   "levelId": "G",
+   "x": 8.25,
+   "y": 52.78
+  },
+  {
+   "id": "G:accueil:in",
+   "levelId": "G",
+   "x": 34.89,
+   "y": 11.32
+  },
+  {
+   "id": "G:local-menage:in",
+   "levelId": "G",
+   "x": 40.36,
+   "y": 17.64
+  },
+  {
+   "id": "G:local-ssi:in",
+   "levelId": "G",
+   "x": 41.52,
+   "y": 15.28
+  },
+  {
+   "id": "G:poste-securite:in",
+   "levelId": "G",
+   "x": 41.56,
+   "y": 12.91
+  },
+  {
+   "id": "G:wc-ouest:in",
+   "levelId": "G",
+   "x": 22.93,
+   "y": 22.01
+  },
+  {
+   "id": "G:hall-ionis:seuil",
+   "levelId": "G",
+   "x": 15.1,
+   "y": 24.27
+  },
+  {
+   "id": "G:accueil:seuil",
+   "levelId": "G",
+   "x": 34.11,
+   "y": 9.95
+  },
+  {
+   "id": "G:local-menage:seuil",
+   "levelId": "G",
+   "x": 37.68,
+   "y": 20
+  },
+  {
+   "id": "G:local-ssi:seuil",
+   "levelId": "G",
+   "x": 36.72,
+   "y": 19.47
+  },
+  {
+   "id": "G:wc-ouest:seuil",
+   "levelId": "G",
+   "x": 28.33,
+   "y": 24.13
+  },
+  {
+   "id": "G:rue",
+   "levelId": "G",
+   "x": 42.33,
+   "y": 1.76
+  },
+  {
+   "id": "L1:main:0",
+   "levelId": "L1",
+   "x": 10.79,
+   "y": 37.29
+  },
+  {
+   "id": "L1:main:1",
+   "levelId": "L1",
+   "x": 17.5,
+   "y": 23
+  },
+  {
+   "id": "L1:main:2",
+   "levelId": "L1",
+   "x": 17.85,
+   "y": 22.22
+  },
+  {
+   "id": "L1:main:3",
+   "levelId": "L1",
+   "x": 21.91,
+   "y": 13.58
+  },
+  {
+   "id": "L1:main:4",
+   "levelId": "L1",
+   "x": 22.33,
+   "y": 13.02
+  },
+  {
+   "id": "L1:main:5",
+   "levelId": "L1",
+   "x": 32.1,
+   "y": 5.79
+  },
+  {
+   "id": "L1:main:6",
+   "levelId": "L1",
+   "x": 36.44,
+   "y": 7.62
+  },
+  {
+   "id": "L1:main:7",
+   "levelId": "L1",
+   "x": 37.04,
+   "y": 7.9
+  },
+  {
+   "id": "L1:main:8",
+   "levelId": "L1",
+   "x": 42.23,
+   "y": 10.34
+  },
+  {
+   "id": "L1:south:1",
+   "levelId": "L1",
+   "x": 44.94,
+   "y": 10.34
+  },
+  {
+   "id": "L1:south:2",
+   "levelId": "L1",
+   "x": 47.77,
+   "y": 10.34
+  },
+  {
+   "id": "L1:south:3",
+   "levelId": "L1",
+   "x": 53.27,
+   "y": 17.29
+  },
+  {
+   "id": "L1:eastCore:1",
+   "levelId": "L1",
+   "x": 44.94,
+   "y": 15.56
+  },
+  {
+   "id": "L1:eastCore:2",
+   "levelId": "L1",
+   "x": 49,
+   "y": 20.67
+  },
+  {
+   "id": "L1:eastCore:3",
+   "levelId": "L1",
+   "x": 50.45,
+   "y": 22.05
+  },
+  {
+   "id": "L1:eastCore:4",
+   "levelId": "L1",
+   "x": 52.21,
+   "y": 23.99
+  },
+  {
+   "id": "L1:eastCore:5",
+   "levelId": "L1",
+   "x": 53.8,
+   "y": 26.11
+  },
+  {
+   "id": "L1:eastCore:6",
+   "levelId": "L1",
+   "x": 54.15,
+   "y": 27.87
+  },
+  {
+   "id": "L1:eastCore:7",
+   "levelId": "L1",
+   "x": 52.92,
+   "y": 29.63
+  },
+  {
+   "id": "L1:north:0",
+   "levelId": "L1",
+   "x": 13.33,
+   "y": 44.45
+  },
+  {
+   "id": "L1:north:1",
+   "levelId": "L1",
+   "x": 11.99,
+   "y": 42.33
+  },
+  {
+   "id": "L1:north:2",
+   "levelId": "L1",
+   "x": 10.79,
+   "y": 38.81
+  },
+  {
+   "id": "L1:northEast:1",
+   "levelId": "L1",
+   "x": 17.46,
+   "y": 35.67
+  },
+  {
+   "id": "L1:lobbyWest:1",
+   "levelId": "L1",
+   "x": 19.23,
+   "y": 21.59
+  },
+  {
+   "id": "L1:lobbyWest:2",
+   "levelId": "L1",
+   "x": 21.17,
+   "y": 22.4
+  },
+  {
+   "id": "L1:lobbyWest:3",
+   "levelId": "L1",
+   "x": 22.58,
+   "y": 23.64
+  },
+  {
+   "id": "L1:lobbyWest:4",
+   "levelId": "L1",
+   "x": 23.64,
+   "y": 24.52
+  },
+  {
+   "id": "L1:lobbyWest:5",
+   "levelId": "L1",
+   "x": 23.28,
+   "y": 27.69
+  },
+  {
+   "id": "L1:passage:1",
+   "levelId": "L1",
+   "x": 24.41,
+   "y": 20.92
+  },
+  {
+   "id": "L1:passage:2",
+   "levelId": "L1",
+   "x": 25.4,
+   "y": 18.98
+  },
+  {
+   "id": "L1:passage:3",
+   "levelId": "L1",
+   "x": 25.68,
+   "y": 17
+  },
+  {
+   "id": "L1:esc-ab",
+   "levelId": "L1",
+   "x": 18.7,
+   "y": 21.84
+  },
+  {
+   "id": "L1:labo:in",
+   "levelId": "L1",
+   "x": 6.39,
+   "y": 46.21
+  },
+  {
+   "id": "L1:serveur:in",
+   "levelId": "L1",
+   "x": 14.04,
+   "y": 48.61
+  },
+  {
+   "id": "L1:mezz-cta:in",
+   "levelId": "L1",
+   "x": 5.75,
+   "y": 53.38
+  },
+  {
+   "id": "L1:ped-1-3:in",
+   "levelId": "L1",
+   "x": 8.64,
+   "y": 34.5
+  },
+  {
+   "id": "L1:ped-1-4:in",
+   "levelId": "L1",
+   "x": 13.97,
+   "y": 22.37
+  },
+  {
+   "id": "L1:bur-1-5:in",
+   "levelId": "L1",
+   "x": 17.32,
+   "y": 15.66
+  },
+  {
+   "id": "L1:ped-1-6a:in",
+   "levelId": "L1",
+   "x": 22.22,
+   "y": 5.36
+  },
+  {
+   "id": "L1:ped-1-6b:in",
+   "levelId": "L1",
+   "x": 29,
+   "y": 14.25
+  },
+  {
+   "id": "L1:convivialite:in",
+   "levelId": "L1",
+   "x": 27.73,
+   "y": 5.75
+  },
+  {
+   "id": "L1:bur-1-2:in",
+   "levelId": "L1",
+   "x": 21.8,
+   "y": 34.64
+  },
+  {
+   "id": "L1:bur-1-12:in",
+   "levelId": "L1",
+   "x": 25.86,
+   "y": 24.41
+  },
+  {
+   "id": "L1:ped-1-11:in",
+   "levelId": "L1",
+   "x": 27.94,
+   "y": 20.88
+  },
+  {
+   "id": "L1:ped-1-7:in",
+   "levelId": "L1",
+   "x": 38.84,
+   "y": 14.68
+  },
+  {
+   "id": "L1:ped-1-8:in",
+   "levelId": "L1",
+   "x": 46.99,
+   "y": 23.25
+  },
+  {
+   "id": "L1:agrement:in",
+   "levelId": "L1",
+   "x": 44.45,
+   "y": 11.85
+  },
+  {
+   "id": "L1:bur-1-9:in",
+   "levelId": "L1",
+   "x": 51.47,
+   "y": 9.88
+  },
+  {
+   "id": "L1:bur-1-10:in",
+   "levelId": "L1",
+   "x": 47.98,
+   "y": 7.55
+  },
+  {
+   "id": "L1:local-cta:in",
+   "levelId": "L1",
+   "x": 61.24,
+   "y": 23.64
+  },
+  {
+   "id": "L1:wc-ouest:in",
+   "levelId": "L1",
+   "x": 20.71,
+   "y": 19.97
+  },
+  {
+   "id": "L1:wc-est:in",
+   "levelId": "L1",
+   "x": 50.2,
+   "y": 16.58
+  },
+  {
+   "id": "L1:wc-nord:in",
+   "levelId": "L1",
+   "x": 12.81,
+   "y": 38.66
+  },
+  {
+   "id": "L1:ped-1-3:seuil",
+   "levelId": "L1",
+   "x": 12.66,
+   "y": 33.3
+  },
+  {
+   "id": "L1:ped-1-4:seuil",
+   "levelId": "L1",
+   "x": 16.33,
+   "y": 25.47
+  },
+  {
+   "id": "L1:bur-1-5:seuil",
+   "levelId": "L1",
+   "x": 20.81,
+   "y": 15.91
+  },
+  {
+   "id": "L1:ped-1-6a:seuil",
+   "levelId": "L1",
+   "x": 25.01,
+   "y": 11.04
+  },
+  {
+   "id": "L1:convivialite:seuil",
+   "levelId": "L1",
+   "x": 27.16,
+   "y": 9.42
+  },
+  {
+   "id": "L1:bur-1-2:seuil",
+   "levelId": "L1",
+   "x": 17,
+   "y": 36.69
+  },
+  {
+   "id": "L1:bur-1-12:seuil",
+   "levelId": "L1",
+   "x": 23.74,
+   "y": 24.06
+  },
+  {
+   "id": "L1:ped-1-11:seuil",
+   "levelId": "L1",
+   "x": 24.34,
+   "y": 21.24
+  },
+  {
+   "id": "L1:ped-1-7:seuil",
+   "levelId": "L1",
+   "x": 44.94,
+   "y": 13.3
+  },
+  {
+   "id": "L1:agrement:seuil",
+   "levelId": "L1",
+   "x": 44.45,
+   "y": 10.34
+  },
+  {
+   "id": "L1:bur-1-9:seuil",
+   "levelId": "L1",
+   "x": 48.61,
+   "y": 11.39
+  },
+  {
+   "id": "L1:wc-est:seuil",
+   "levelId": "L1",
+   "x": 46,
+   "y": 16.9
+  },
+  {
+   "id": "L1:wc-nord:seuil",
+   "levelId": "L1",
+   "x": 16.02,
+   "y": 38.81
+  },
+  {
+   "id": "L2:north:0",
+   "levelId": "L2",
+   "x": 12.17,
+   "y": 24.34
+  },
+  {
+   "id": "L2:north:1",
+   "levelId": "L2",
+   "x": 11.64,
+   "y": 21.17
+  },
+  {
+   "id": "L2:north:2",
+   "levelId": "L2",
+   "x": 10.94,
+   "y": 19.05
+  },
+  {
+   "id": "L2:north:3",
+   "levelId": "L2",
+   "x": 10.41,
+   "y": 17.29
+  },
+  {
+   "id": "L2:west:1",
+   "levelId": "L2",
+   "x": 10.05,
+   "y": 15.17
+  },
+  {
+   "id": "L2:west:2",
+   "levelId": "L2",
+   "x": 10.65,
+   "y": 13.05
+  },
+  {
+   "id": "L2:west:3",
+   "levelId": "L2",
+   "x": 11.64,
+   "y": 10.58
+  },
+  {
+   "id": "L2:west:4",
+   "levelId": "L2",
+   "x": 12.7,
+   "y": 8.11
+  },
+  {
+   "id": "L2:west:5",
+   "levelId": "L2",
+   "x": 13.41,
+   "y": 6.17
+  },
+  {
+   "id": "L2:east:1",
+   "levelId": "L2",
+   "x": 13.05,
+   "y": 19.4
+  },
+  {
+   "id": "L2:east:2",
+   "levelId": "L2",
+   "x": 15.17,
+   "y": 16.58
+  },
+  {
+   "id": "L2:east:3",
+   "levelId": "L2",
+   "x": 16.76,
+   "y": 14.64
+  },
+  {
+   "id": "L2:east:4",
+   "levelId": "L2",
+   "x": 17.36,
+   "y": 13.76
+  },
+  {
+   "id": "L2:east:5",
+   "levelId": "L2",
+   "x": 17.36,
+   "y": 12.35
+  },
+  {
+   "id": "L2:east:6",
+   "levelId": "L2",
+   "x": 17.99,
+   "y": 10.23
+  },
+  {
+   "id": "L2:south:1",
+   "levelId": "L2",
+   "x": 19.05,
+   "y": 9.35
+  },
+  {
+   "id": "L2:south:2",
+   "levelId": "L2",
+   "x": 19.58,
+   "y": 8.11
+  },
+  {
+   "id": "L2:south:3",
+   "levelId": "L2",
+   "x": 20.11,
+   "y": 6.7
+  },
+  {
+   "id": "L2:south:4",
+   "levelId": "L2",
+   "x": 20.64,
+   "y": 4.94
+  },
+  {
+   "id": "L2:south:5",
+   "levelId": "L2",
+   "x": 21.52,
+   "y": 3.17
+  },
+  {
+   "id": "L2:south:6",
+   "levelId": "L2",
+   "x": 23.64,
+   "y": 3
+  },
+  {
+   "id": "L2:south:7",
+   "levelId": "L2",
+   "x": 25.05,
+   "y": 3.53
+  },
+  {
+   "id": "L2:lift-ouest",
+   "levelId": "L2",
+   "x": 24.76,
+   "y": 3.42
+  },
+  {
+   "id": "L2:esc-b",
+   "levelId": "L2",
+   "x": 17.57,
+   "y": 11.71
+  },
+  {
+   "id": "L2:ped-2-4:in",
+   "levelId": "L2",
+   "x": 8.22,
+   "y": 27.34
+  },
+  {
+   "id": "L2:ped-2-3:in",
+   "levelId": "L2",
+   "x": 6.28,
+   "y": 22.47
+  },
+  {
+   "id": "L2:esp-agrement-2:in",
+   "levelId": "L2",
+   "x": 6.1,
+   "y": 17.43
+  },
+  {
+   "id": "L2:ped-2-2:in",
+   "levelId": "L2",
+   "x": 9.56,
+   "y": 8.68
+  },
+  {
+   "id": "L2:rgt:in",
+   "levelId": "L2",
+   "x": 14.04,
+   "y": 4.73
+  },
+  {
+   "id": "L2:bur-2-1:in",
+   "levelId": "L2",
+   "x": 21.1,
+   "y": 12.06
+  },
+  {
+   "id": "L2:wc-2:in",
+   "levelId": "L2",
+   "x": 13.41,
+   "y": 13.79
+  },
+  {
+   "id": "L2:ped-2-3:seuil",
+   "levelId": "L2",
+   "x": 11.82,
+   "y": 22.22
+  },
+  {
+   "id": "L2:esp-agrement-2:seuil",
+   "levelId": "L2",
+   "x": 10.58,
+   "y": 17.92
+  },
+  {
+   "id": "L2:ped-2-2:seuil",
+   "levelId": "L2",
+   "x": 11.82,
+   "y": 10.12
+  },
+  {
+   "id": "L2:bur-2-1:seuil",
+   "levelId": "L2",
+   "x": 17.18,
+   "y": 14.01
+  },
+  {
+   "id": "L2:wc-2:seuil",
+   "levelId": "L2",
+   "x": 17.36,
+   "y": 13.09
+  }
+ ],
+ "edges": [
+  {
+   "a": "G:hall-ionis:in",
+   "b": "G:hall-ionis:seuil",
+   "doorId": "G:hall-ionis:door"
+  },
+  {
+   "a": "G:local-cta:in",
+   "b": "G:lobbyNorth:13",
+   "doorId": "G:local-cta:door"
+  },
+  {
+   "a": "G:accueil:in",
+   "b": "G:accueil:seuil",
+   "doorId": "G:accueil:door"
+  },
+  {
+   "a": "G:local-menage:in",
+   "b": "G:local-menage:seuil",
+   "doorId": "G:local-menage:door"
+  },
+  {
+   "a": "G:local-ssi:in",
+   "b": "G:local-ssi:seuil",
+   "doorId": "G:local-ssi:door"
+  },
+  {
+   "a": "G:poste-securite:in",
+   "b": "G:local-ssi:seuil",
+   "doorId": "G:poste-securite:door"
+  },
+  {
+   "a": "G:wc-ouest:in",
+   "b": "G:wc-ouest:seuil",
+   "doorId": "G:wc-ouest:door"
+  },
+  {
+   "a": "G:stem:0",
+   "b": "G:stem:1"
+  },
+  {
+   "a": "G:stem:1",
+   "b": "G:stem:2"
+  },
+  {
+   "a": "G:stem:2",
+   "b": "G:accueil:seuil"
+  },
+  {
+   "a": "G:accueil:seuil",
+   "b": "G:stem:3"
+  },
+  {
+   "a": "G:stem:3",
+   "b": "G:stem:4"
+  },
+  {
+   "a": "G:stem:4",
+   "b": "G:west:1"
+  },
+  {
+   "a": "G:west:1",
+   "b": "G:west:2"
+  },
+  {
+   "a": "G:west:2",
+   "b": "G:west:3"
+  },
+  {
+   "a": "G:west:3",
+   "b": "G:wc-ouest:seuil"
+  },
+  {
+   "a": "G:wc-ouest:seuil",
+   "b": "G:west:4"
+  },
+  {
+   "a": "G:west:4",
+   "b": "G:west:5"
+  },
+  {
+   "a": "G:west:5",
+   "b": "G:west:6"
+  },
+  {
+   "a": "G:west:6",
+   "b": "G:west:7"
+  },
+  {
+   "a": "G:west:7",
+   "b": "G:west:8"
+  },
+  {
+   "a": "G:stem:4",
+   "b": "G:east:1"
+  },
+  {
+   "a": "G:east:1",
+   "b": "G:east:2"
+  },
+  {
+   "a": "G:east:2",
+   "b": "G:local-ssi:seuil"
+  },
+  {
+   "a": "G:local-ssi:seuil",
+   "b": "G:local-menage:seuil"
+  },
+  {
+   "a": "G:local-menage:seuil",
+   "b": "G:east:3"
+  },
+  {
+   "a": "G:east:3",
+   "b": "G:east:4"
+  },
+  {
+   "a": "G:east:4",
+   "b": "G:east:5"
+  },
+  {
+   "a": "G:east:5",
+   "b": "G:east:6"
+  },
+  {
+   "a": "G:east:6",
+   "b": "G:east:7"
+  },
+  {
+   "a": "G:east:7",
+   "b": "G:east:8"
+  },
+  {
+   "a": "G:east:8",
+   "b": "G:east:9"
+  },
+  {
+   "a": "G:east:9",
+   "b": "G:east:10"
+  },
+  {
+   "a": "G:east:10",
+   "b": "G:east:11"
+  },
+  {
+   "a": "G:west:7",
+   "b": "G:hall:1"
+  },
+  {
+   "a": "G:hall:1",
+   "b": "G:hall:2"
+  },
+  {
+   "a": "G:hall:2",
+   "b": "G:hall:3"
+  },
+  {
+   "a": "G:hall:3",
+   "b": "G:hall:4"
+  },
+  {
+   "a": "G:hall:4",
+   "b": "G:hall:5"
+  },
+  {
+   "a": "G:hall:5",
+   "b": "G:hall:6"
+  },
+  {
+   "a": "G:hall:3",
+   "b": "G:hall-ionis:seuil"
+  },
+  {
+   "a": "G:hall-ionis:seuil",
+   "b": "G:hallSouth:1"
+  },
+  {
+   "a": "G:hallSouth:1",
+   "b": "G:hallSouth:2"
+  },
+  {
+   "a": "G:hall:6",
+   "b": "G:hallNorth:1"
+  },
+  {
+   "a": "G:hallNorth:1",
+   "b": "G:hallNorth:2"
+  },
+  {
+   "a": "G:hallNorth:2",
+   "b": "G:hallNorth:3"
+  },
+  {
+   "a": "G:hallNorth:3",
+   "b": "G:stairE:1"
+  },
+  {
+   "a": "G:west:8",
+   "b": "G:lobbyNorth:1"
+  },
+  {
+   "a": "G:lobbyNorth:1",
+   "b": "G:lobbyNorth:2"
+  },
+  {
+   "a": "G:lobbyNorth:2",
+   "b": "G:lobbyNorth:3"
+  },
+  {
+   "a": "G:lobbyNorth:3",
+   "b": "G:lobbyNorth:4"
+  },
+  {
+   "a": "G:lobbyNorth:4",
+   "b": "G:lobbyNorth:5"
+  },
+  {
+   "a": "G:lobbyNorth:5",
+   "b": "G:lobbyNorth:6"
+  },
+  {
+   "a": "G:lobbyNorth:6",
+   "b": "G:lobbyNorth:7"
+  },
+  {
+   "a": "G:lobbyNorth:7",
+   "b": "G:lobbyNorth:8"
+  },
+  {
+   "a": "G:lobbyNorth:8",
+   "b": "G:lobbyNorth:9"
+  },
+  {
+   "a": "G:lobbyNorth:9",
+   "b": "G:lobbyNorth:10"
+  },
+  {
+   "a": "G:lobbyNorth:10",
+   "b": "G:lobbyNorth:11"
+  },
+  {
+   "a": "G:lobbyNorth:11",
+   "b": "G:lobbyNorth:12"
+  },
+  {
+   "a": "G:lobbyNorth:12",
+   "b": "G:lobbyNorth:13"
+  },
+  {
+   "a": "G:stem:0",
+   "b": "G:rue",
+   "doorId": "G:sortie-1"
+  },
+  {
+   "a": "L1:labo:in",
+   "b": "L1:north:0",
+   "doorId": "L1:labo:door"
+  },
+  {
+   "a": "L1:serveur:in",
+   "b": "L1:labo:in",
+   "doorId": "L1:serveur:door"
+  },
+  {
+   "a": "L1:mezz-cta:in",
+   "b": "L1:labo:in",
+   "doorId": "L1:mezz-cta:door"
+  },
+  {
+   "a": "L1:ped-1-3:in",
+   "b": "L1:ped-1-3:seuil",
+   "doorId": "L1:ped-1-3:door"
+  },
+  {
+   "a": "L1:ped-1-4:in",
+   "b": "L1:ped-1-4:seuil",
+   "doorId": "L1:ped-1-4:door"
+  },
+  {
+   "a": "L1:bur-1-5:in",
+   "b": "L1:bur-1-5:seuil",
+   "doorId": "L1:bur-1-5:door"
+  },
+  {
+   "a": "L1:ped-1-6a:in",
+   "b": "L1:ped-1-6a:seuil",
+   "doorId": "L1:ped-1-6a:door"
+  },
+  {
+   "a": "L1:ped-1-6b:in",
+   "b": "L1:passage:3",
+   "doorId": "L1:ped-1-6b:door"
+  },
+  {
+   "a": "L1:convivialite:in",
+   "b": "L1:convivialite:seuil",
+   "doorId": "L1:convivialite:door"
+  },
+  {
+   "a": "L1:bur-1-2:in",
+   "b": "L1:bur-1-2:seuil",
+   "doorId": "L1:bur-1-2:door"
+  },
+  {
+   "a": "L1:bur-1-12:in",
+   "b": "L1:bur-1-12:seuil",
+   "doorId": "L1:bur-1-12:door"
+  },
+  {
+   "a": "L1:ped-1-11:in",
+   "b": "L1:ped-1-11:seuil",
+   "doorId": "L1:ped-1-11:door"
+  },
+  {
+   "a": "L1:ped-1-7:in",
+   "b": "L1:ped-1-7:seuil",
+   "doorId": "L1:ped-1-7:door"
+  },
+  {
+   "a": "L1:ped-1-8:in",
+   "b": "L1:eastCore:2",
+   "doorId": "L1:ped-1-8:door"
+  },
+  {
+   "a": "L1:agrement:in",
+   "b": "L1:agrement:seuil",
+   "doorId": "L1:agrement:door"
+  },
+  {
+   "a": "L1:bur-1-9:in",
+   "b": "L1:bur-1-9:seuil",
+   "doorId": "L1:bur-1-9:door"
+  },
+  {
+   "a": "L1:bur-1-10:in",
+   "b": "L1:south:2",
+   "doorId": "L1:bur-1-10:door"
+  },
+  {
+   "a": "L1:local-cta:in",
+   "b": "L1:south:3",
+   "doorId": "L1:local-cta:door"
+  },
+  {
+   "a": "L1:wc-ouest:in",
+   "b": "L1:lobbyWest:1",
+   "doorId": "L1:wc-ouest:door"
+  },
+  {
+   "a": "L1:wc-est:in",
+   "b": "L1:wc-est:seuil",
+   "doorId": "L1:wc-est:door"
+  },
+  {
+   "a": "L1:wc-nord:in",
+   "b": "L1:wc-nord:seuil",
+   "doorId": "L1:wc-nord:door"
+  },
+  {
+   "a": "L1:main:0",
+   "b": "L1:ped-1-3:seuil"
+  },
+  {
+   "a": "L1:ped-1-3:seuil",
+   "b": "L1:ped-1-4:seuil"
+  },
+  {
+   "a": "L1:ped-1-4:seuil",
+   "b": "L1:main:1"
+  },
+  {
+   "a": "L1:main:1",
+   "b": "L1:main:2"
+  },
+  {
+   "a": "L1:main:2",
+   "b": "L1:bur-1-5:seuil"
+  },
+  {
+   "a": "L1:bur-1-5:seuil",
+   "b": "L1:main:3"
+  },
+  {
+   "a": "L1:main:3",
+   "b": "L1:main:4"
+  },
+  {
+   "a": "L1:main:4",
+   "b": "L1:ped-1-6a:seuil"
+  },
+  {
+   "a": "L1:ped-1-6a:seuil",
+   "b": "L1:convivialite:seuil"
+  },
+  {
+   "a": "L1:convivialite:seuil",
+   "b": "L1:main:5"
+  },
+  {
+   "a": "L1:main:5",
+   "b": "L1:main:6"
+  },
+  {
+   "a": "L1:main:6",
+   "b": "L1:main:7"
+  },
+  {
+   "a": "L1:main:7",
+   "b": "L1:main:8"
+  },
+  {
+   "a": "L1:main:8",
+   "b": "L1:agrement:seuil"
+  },
+  {
+   "a": "L1:agrement:seuil",
+   "b": "L1:south:1"
+  },
+  {
+   "a": "L1:south:1",
+   "b": "L1:south:2"
+  },
+  {
+   "a": "L1:south:2",
+   "b": "L1:bur-1-9:seuil"
+  },
+  {
+   "a": "L1:bur-1-9:seuil",
+   "b": "L1:south:3"
+  },
+  {
+   "a": "L1:south:1",
+   "b": "L1:ped-1-7:seuil"
+  },
+  {
+   "a": "L1:ped-1-7:seuil",
+   "b": "L1:eastCore:1"
+  },
+  {
+   "a": "L1:eastCore:1",
+   "b": "L1:wc-est:seuil"
+  },
+  {
+   "a": "L1:wc-est:seuil",
+   "b": "L1:eastCore:2"
+  },
+  {
+   "a": "L1:eastCore:2",
+   "b": "L1:eastCore:3"
+  },
+  {
+   "a": "L1:eastCore:3",
+   "b": "L1:eastCore:4"
+  },
+  {
+   "a": "L1:eastCore:4",
+   "b": "L1:eastCore:5"
+  },
+  {
+   "a": "L1:eastCore:5",
+   "b": "L1:eastCore:6"
+  },
+  {
+   "a": "L1:eastCore:6",
+   "b": "L1:eastCore:7"
+  },
+  {
+   "a": "L1:north:0",
+   "b": "L1:north:1"
+  },
+  {
+   "a": "L1:north:1",
+   "b": "L1:north:2"
+  },
+  {
+   "a": "L1:north:2",
+   "b": "L1:main:0"
+  },
+  {
+   "a": "L1:north:0",
+   "b": "L1:wc-nord:seuil"
+  },
+  {
+   "a": "L1:wc-nord:seuil",
+   "b": "L1:bur-1-2:seuil"
+  },
+  {
+   "a": "L1:bur-1-2:seuil",
+   "b": "L1:northEast:1"
+  },
+  {
+   "a": "L1:main:2",
+   "b": "L1:esc-ab"
+  },
+  {
+   "a": "L1:esc-ab",
+   "b": "L1:lobbyWest:1"
+  },
+  {
+   "a": "L1:lobbyWest:1",
+   "b": "L1:lobbyWest:2"
+  },
+  {
+   "a": "L1:lobbyWest:2",
+   "b": "L1:lobbyWest:3"
+  },
+  {
+   "a": "L1:lobbyWest:3",
+   "b": "L1:lobbyWest:4"
+  },
+  {
+   "a": "L1:lobbyWest:4",
+   "b": "L1:lobbyWest:5"
+  },
+  {
+   "a": "L1:lobbyWest:4",
+   "b": "L1:bur-1-12:seuil"
+  },
+  {
+   "a": "L1:bur-1-12:seuil",
+   "b": "L1:ped-1-11:seuil"
+  },
+  {
+   "a": "L1:ped-1-11:seuil",
+   "b": "L1:passage:1"
+  },
+  {
+   "a": "L1:passage:1",
+   "b": "L1:passage:2"
+  },
+  {
+   "a": "L1:passage:2",
+   "b": "L1:passage:3"
+  },
+  {
+   "a": "L2:ped-2-4:in",
+   "b": "L2:ped-2-3:in",
+   "doorId": "L2:ped-2-4:door"
+  },
+  {
+   "a": "L2:ped-2-3:in",
+   "b": "L2:ped-2-3:seuil",
+   "doorId": "L2:ped-2-3:door"
+  },
+  {
+   "a": "L2:esp-agrement-2:in",
+   "b": "L2:esp-agrement-2:seuil",
+   "doorId": "L2:esp-agrement-2:door"
+  },
+  {
+   "a": "L2:ped-2-2:in",
+   "b": "L2:ped-2-2:seuil",
+   "doorId": "L2:ped-2-2:door"
+  },
+  {
+   "a": "L2:rgt:in",
+   "b": "L2:west:5",
+   "doorId": "L2:rgt:door"
+  },
+  {
+   "a": "L2:bur-2-1:in",
+   "b": "L2:bur-2-1:seuil",
+   "doorId": "L2:bur-2-1:door"
+  },
+  {
+   "a": "L2:wc-2:in",
+   "b": "L2:wc-2:seuil",
+   "doorId": "L2:wc-2:door"
+  },
+  {
+   "a": "L2:north:0",
+   "b": "L2:ped-2-3:seuil"
+  },
+  {
+   "a": "L2:ped-2-3:seuil",
+   "b": "L2:north:1"
+  },
+  {
+   "a": "L2:north:1",
+   "b": "L2:north:2"
+  },
+  {
+   "a": "L2:north:2",
+   "b": "L2:esp-agrement-2:seuil"
+  },
+  {
+   "a": "L2:esp-agrement-2:seuil",
+   "b": "L2:north:3"
+  },
+  {
+   "a": "L2:north:3",
+   "b": "L2:west:1"
+  },
+  {
+   "a": "L2:west:1",
+   "b": "L2:west:2"
+  },
+  {
+   "a": "L2:west:2",
+   "b": "L2:west:3"
+  },
+  {
+   "a": "L2:west:3",
+   "b": "L2:ped-2-2:seuil"
+  },
+  {
+   "a": "L2:ped-2-2:seuil",
+   "b": "L2:west:4"
+  },
+  {
+   "a": "L2:west:4",
+   "b": "L2:west:5"
+  },
+  {
+   "a": "L2:north:1",
+   "b": "L2:east:1"
+  },
+  {
+   "a": "L2:east:1",
+   "b": "L2:east:2"
+  },
+  {
+   "a": "L2:east:2",
+   "b": "L2:east:3"
+  },
+  {
+   "a": "L2:east:3",
+   "b": "L2:bur-2-1:seuil"
+  },
+  {
+   "a": "L2:bur-2-1:seuil",
+   "b": "L2:east:4"
+  },
+  {
+   "a": "L2:east:4",
+   "b": "L2:wc-2:seuil"
+  },
+  {
+   "a": "L2:wc-2:seuil",
+   "b": "L2:east:5"
+  },
+  {
+   "a": "L2:east:5",
+   "b": "L2:esc-b"
+  },
+  {
+   "a": "L2:esc-b",
+   "b": "L2:east:6"
+  },
+  {
+   "a": "L2:east:6",
+   "b": "L2:south:1"
+  },
+  {
+   "a": "L2:south:1",
+   "b": "L2:south:2"
+  },
+  {
+   "a": "L2:south:2",
+   "b": "L2:south:3"
+  },
+  {
+   "a": "L2:south:3",
+   "b": "L2:south:4"
+  },
+  {
+   "a": "L2:south:4",
+   "b": "L2:south:5"
+  },
+  {
+   "a": "L2:south:5",
+   "b": "L2:south:6"
+  },
+  {
+   "a": "L2:south:6",
+   "b": "L2:lift-ouest"
+  },
+  {
+   "a": "L2:lift-ouest",
+   "b": "L2:south:7"
+  }
+ ],
+ "doors": [
+  {
+   "id": "G:hall-ionis:door",
+   "name": "Ouverture Hall Ionis",
+   "levelId": "G",
+   "x": 14.82,
+   "y": 24.73,
+   "kind": "open",
+   "autonomous": false
+  },
+  {
+   "id": "G:local-cta:door",
+   "name": "Porte Local CTA rez-de-chaussée",
+   "levelId": "G",
+   "x": 12.74,
+   "y": 47.91,
+   "kind": "manual",
+   "autonomous": false
+  },
+  {
+   "id": "G:accueil:door",
+   "name": "Ouverture Hall d'accueil",
+   "levelId": "G",
+   "x": 33.2,
+   "y": 9.7,
+   "kind": "open",
+   "autonomous": false
+  },
+  {
+   "id": "G:local-menage:door",
+   "name": "Porte Local ménage",
+   "levelId": "G",
+   "x": 38.98,
+   "y": 17.64,
+   "kind": "manual",
+   "autonomous": false
+  },
+  {
+   "id": "G:local-ssi:door",
+   "name": "Porte Local SSI",
+   "levelId": "G",
+   "x": 39.09,
+   "y": 15.17,
+   "kind": "manual",
+   "autonomous": false
+  },
+  {
+   "id": "G:poste-securite:door",
+   "name": "Porte Poste de sécurité",
+   "levelId": "G",
+   "x": 39.76,
+   "y": 13.83,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "G:wc-ouest:door",
+   "name": "Ouverture Sanitaires du rez-de-chaussée",
+   "levelId": "G",
+   "x": 27.34,
+   "y": 23.64,
+   "kind": "open",
+   "autonomous": false
+  },
+  {
+   "id": "G:sortie-1",
+   "name": "Sortie 1 – entrée principale étudiants",
+   "levelId": "G",
+   "x": 41.7,
+   "y": 3.46,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:labo:door",
+   "name": "Porte Grand labo",
+   "levelId": "L1",
+   "x": 13.05,
+   "y": 44.49,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:serveur:door",
+   "name": "Porte Local serveur",
+   "levelId": "L1",
+   "x": 14.32,
+   "y": 45.12,
+   "kind": "manual",
+   "autonomous": false
+  },
+  {
+   "id": "L1:mezz-cta:door",
+   "name": "Porte Mezzanine CTA",
+   "levelId": "L1",
+   "x": 11.75,
+   "y": 50.27,
+   "kind": "manual",
+   "autonomous": false
+  },
+  {
+   "id": "L1:ped-1-3:door",
+   "name": "Porte Pédagogie 1.3",
+   "levelId": "L1",
+   "x": 11.82,
+   "y": 32.91,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:ped-1-4:door",
+   "name": "Porte Pédagogie 1.4",
+   "levelId": "L1",
+   "x": 14.89,
+   "y": 24.8,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:bur-1-5:door",
+   "name": "Porte Bureau 1.5",
+   "levelId": "L1",
+   "x": 20,
+   "y": 15.52,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:ped-1-6a:door",
+   "name": "Porte Pédagogie 1.6 ouest",
+   "levelId": "L1",
+   "x": 23.18,
+   "y": 8.54,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:ped-1-6b:door",
+   "name": "Ouverture Pédagogie 1.6 centre",
+   "levelId": "L1",
+   "x": 25.44,
+   "y": 17.07,
+   "kind": "open",
+   "autonomous": false
+  },
+  {
+   "id": "L1:convivialite:door",
+   "name": "Ouverture Espace convivialité",
+   "levelId": "L1",
+   "x": 26.46,
+   "y": 8.47,
+   "kind": "open",
+   "autonomous": false
+  },
+  {
+   "id": "L1:bur-1-2:door",
+   "name": "Porte Bureau 1.2",
+   "levelId": "L1",
+   "x": 18.06,
+   "y": 37.18,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:bur-1-12:door",
+   "name": "Porte Bureau 1.12",
+   "levelId": "L1",
+   "x": 23.81,
+   "y": 24.06,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:ped-1-11:door",
+   "name": "Porte Pédagogie 1.11",
+   "levelId": "L1",
+   "x": 25.15,
+   "y": 21.41,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:ped-1-7:door",
+   "name": "Porte Pédagogie 1.7",
+   "levelId": "L1",
+   "x": 43.22,
+   "y": 13.3,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:ped-1-8:door",
+   "name": "Porte Pédagogie 1.8",
+   "levelId": "L1",
+   "x": 48.72,
+   "y": 21.2,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:agrement:door",
+   "name": "Ouverture Espace agrément 1.10",
+   "levelId": "L1",
+   "x": 44.45,
+   "y": 10.58,
+   "kind": "open",
+   "autonomous": false
+  },
+  {
+   "id": "L1:bur-1-9:door",
+   "name": "Porte Bureaux 1.9",
+   "levelId": "L1",
+   "x": 49.49,
+   "y": 10.69,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:bur-1-10:door",
+   "name": "Porte Bureaux 1.10",
+   "levelId": "L1",
+   "x": 47.59,
+   "y": 9.88,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L1:local-cta:door",
+   "name": "Porte Local CTA 1er étage",
+   "levelId": "L1",
+   "x": 57.86,
+   "y": 21.31,
+   "kind": "manual",
+   "autonomous": false
+  },
+  {
+   "id": "L1:wc-ouest:door",
+   "name": "Ouverture Sanitaires 1er étage ouest",
+   "levelId": "L1",
+   "x": 19.65,
+   "y": 20.78,
+   "kind": "open",
+   "autonomous": false
+  },
+  {
+   "id": "L1:wc-est:door",
+   "name": "Ouverture Sanitaires 1er étage est",
+   "levelId": "L1",
+   "x": 47.24,
+   "y": 15.91,
+   "kind": "open",
+   "autonomous": false
+  },
+  {
+   "id": "L1:wc-nord:door",
+   "name": "Ouverture Sanitaires 1er étage nord",
+   "levelId": "L1",
+   "x": 14.53,
+   "y": 38.1,
+   "kind": "open",
+   "autonomous": false
+  },
+  {
+   "id": "L2:ped-2-4:door",
+   "name": "Ouverture Pédagogie 2.4",
+   "levelId": "L2",
+   "x": 8.68,
+   "y": 24.73,
+   "kind": "open",
+   "autonomous": false
+  },
+  {
+   "id": "L2:ped-2-3:door",
+   "name": "Porte Pédagogie 2.3",
+   "levelId": "L2",
+   "x": 10.94,
+   "y": 22.37,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L2:esp-agrement-2:door",
+   "name": "Ouverture Espace agrément 2.4",
+   "levelId": "L2",
+   "x": 10.3,
+   "y": 17.99,
+   "kind": "open",
+   "autonomous": false
+  },
+  {
+   "id": "L2:ped-2-2:door",
+   "name": "Porte Pédagogie 2.2",
+   "levelId": "L2",
+   "x": 11.39,
+   "y": 9.95,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L2:rgt:door",
+   "name": "Porte Local RGT",
+   "levelId": "L2",
+   "x": 13.37,
+   "y": 5.4,
+   "kind": "manual",
+   "autonomous": false
+  },
+  {
+   "id": "L2:bur-2-1:door",
+   "name": "Porte Bureau 2.1",
+   "levelId": "L2",
+   "x": 17.36,
+   "y": 14.11,
+   "kind": "keycard",
+   "autonomous": false
+  },
+  {
+   "id": "L2:wc-2:door",
+   "name": "Ouverture Sanitaires 2ème étage",
+   "levelId": "L2",
+   "x": 16.02,
+   "y": 13.09,
+   "kind": "open",
+   "autonomous": false
+  }
+ ],
+ "lifts": [
+  {
+   "id": "lift-ouest",
+   "name": "Ascenseurs ouest",
+   "stops": [
+    {
+     "levelId": "G",
+     "nodeId": "G:west:8"
+    },
+    {
+     "levelId": "L1",
+     "nodeId": "L1:lobbyWest:5"
+    },
+    {
+     "levelId": "L2",
+     "nodeId": "L2:lift-ouest"
+    }
+   ]
+  },
+  {
+   "id": "lift-est",
+   "name": "Ascenseurs est",
+   "stops": [
+    {
+     "levelId": "G",
+     "nodeId": "G:east:11"
+    },
+    {
+     "levelId": "L1",
+     "nodeId": "L1:eastCore:7"
+    }
+   ]
+  }
+ ],
+ "dock": {
+  "levelId": "G",
+  "x": 10.94,
+  "y": 32.46,
+  "headingDeg": 0,
+  "assumed": true
+ }
+}

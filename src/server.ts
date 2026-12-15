@@ -12,6 +12,8 @@ import { EntraAuthenticator } from "./auth/entra.js";
 import { AiSessions } from "./ai/aiSessions.js";
 import { RtspCameras } from "./cameras/rtspCameras.js";
 import { DoorService } from "./doors/doorService.js";
+import { CampusStore } from "./campus/campusStore.js";
+import { Navigator } from "./campus/navigator.js";
 import { AiViews } from "./ai/aiViews.js";
 import { StillGrabber } from "./ai/stillGrabber.js";
 import { ApiKeyService } from "./auth/apiKeys.js";
@@ -94,6 +96,14 @@ export async function createRuntime(config: Config, database: Database) {
     canView: (user, unit) => clearance.canView(user, unit),
     onOverride: (door, actor) => alerts.recordOverride({ kind: "door_override", subject: `${door.name} (${door.state})` }, actor),
   });
+  const campusStore = await CampusStore.load(database, {
+    ensure: async (mapDoor) => {
+      const existing = doors.list().find((door) => door.name.toLowerCase() === mapDoor.name.toLowerCase());
+      return (existing ?? (await doors.add({ name: mapDoor.name }))).id;
+    },
+  });
+  const navigator = new Navigator(campusStore, fleet, doors);
+  const campus = { store: campusStore, navigator };
   const profileRequests = await ProfileRequests.load(database, people, (text, severity) => alerts.recordPeople(text, severity));
   const recognition = new RecognitionService(fleet, people, faces, finder);
   const phones = PhoneService.load(database, fleet);
@@ -142,6 +152,7 @@ export async function createRuntime(config: Config, database: Database) {
         people: (user) => clearance.redactPeople(user, people.list()),
         alerts: (role) => alerts.list(role),
         doors,
+        campus,
         grabber,
         hearing,
       },
@@ -158,6 +169,7 @@ export async function createRuntime(config: Config, database: Database) {
     alerts,
     cameras,
     doors,
+    campus,
     org,
     infrastructure,
     clearance,
@@ -196,7 +208,7 @@ export async function createRuntime(config: Config, database: Database) {
   });
 
   return {
-    server, sessions, registry, fleet, identity, aiSessions, hearing,
+    server, sessions, registry, fleet, identity, aiSessions, hearing, campus, doors,
     temporaryPasswords, importedDevices, ignoredDefaultGroups: groups.missingDefaults(defaultGroups),
   };
 }

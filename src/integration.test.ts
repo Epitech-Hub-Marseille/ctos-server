@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "./config.js";
 import { MemoryDatabase } from "./db/database.js";
 import { createRuntime } from "./server.js";
+import { SimulatedNavigation, navigationActions } from "./campusSimulator.js";
 
 const actions = [
   { name: "speak", label: "Speak", description: "Say it", mode: "order" as const, params: [{ name: "text", type: "string" as const, required: true, description: "text" }] },
@@ -38,10 +39,10 @@ async function connectDevice(
   onCommand: DeviceLinkOptions["onCommand"] = () => undefined,
   onController?: DeviceLinkOptions["onController"],
   extras: Partial<
-    Pick<DeviceLinkOptions["report"], "video" | "audio" | "people" | "phone"> & Pick<DeviceLinkOptions, "onVideo" | "onAudio" | "onSettings">
+    Pick<DeviceLinkOptions["report"], "video" | "audio" | "people" | "phone"> & Pick<DeviceLinkOptions, "onVideo" | "onAudio" | "onSettings"> & { actions: DeviceLinkOptions["report"]["actions"] }
   > = {},
 ) {
-  const { video, audio, people, phone, ...handlers } = extras;
+  const { video, audio, people, phone, actions: ownActions, ...handlers } = extras;
   const identity = generateIdentity();
   const enrolled = await (await api("/enroll", undefined, { method: "POST", body: JSON.stringify({ publicKey: identity.publicKey, model: "Buddy" }) })).json() as { deviceId: string };
   await api(`/admin/enrollments/${enrolled.deviceId}/approve`, tokens.admin, { method: "POST", body: "{}" });
@@ -51,7 +52,7 @@ async function connectDevice(
     deviceId: enrolled.deviceId,
     devicePrivateKey: identity.privateKey,
     serverPublicKey: runtime.identity.publicKey,
-    report: { protocol: "buddy.v1", model: "Buddy", actions, video, audio, people, phone },
+    report: { protocol: "buddy.v1", model: "Buddy", actions: ownActions ?? actions, video, audio, people, phone },
     ...handlers,
     onCommand,
     onController,
@@ -1024,6 +1025,68 @@ describe("AI shell", () => {
     expect(Object.keys(runtime.aiSessions.session(ai.id).ui.used ?? {})).toEqual(["override", "scan"]);
     await ai.shell("exit");
     expect(runtime.aiSessions.session(ai.id).ui.menu).toBeUndefined();
+  });
+
+
+  it("sends_a_robot_to_a_place_through_a_door_the_admin_marked_and_locks_it_behind", async () => {
+    const navigation = new SimulatedNavigation();
+    const { client, deviceId } = await connectDevice((command) => {
+      const failure = navigation.handle(command.action, command.params);
+      if (command.direct) return;
+      return failure ? { status: "failed", message: failure } : { status: "succeeded" };
+    }, undefined, { actions: [...actions, ...navigationActions] });
+    const telemetry = setInterval(() => client.sendTelemetry(80, navigation.readings()), 50);
+    stopClients.push(() => { clearInterval(telemetry); navigation.stop(); });
+    const ai = await makeAi({ scopes: ["ai:shell", "devices:read", "devices:command", "map:read", "map:navigate", "doors:override"] });
+    await open(ai, deviceId);
+
+    expect((await ai.shell("where")).lines[0]).toContain("does not know where it is");
+    expect((await ai.shell('goto "Poste de sécurité"')).ok).toBe(false);
+    const located = await ai.shell('locate "Hall d\'accueil"');
+    expect(located.lines[0]).toContain("now stands at Hall d'accueil");
+    await waitFor(() => runtime.campus.navigator.poseOf(deviceId)?.placeId === "G:accueil");
+    expect((await ai.shell("where")).lines[0]).toContain("in Hall d'accueil");
+
+    // Nobody marked the door yet.
+    const refused = await ai.shell('goto "Poste de sécurité"');
+    expect(refused.ok).toBe(false);
+    expect(refused.lines[0]).toContain("Porte Poste de sécurité");
+
+    const marked = await api("/campus/doors/G:poste-securite:door", tokens.admin, { method: "PATCH", body: JSON.stringify({ autonomous: true }) });
+    expect(marked.status).toBe(200);
+    expect((await api("/campus/doors/G:poste-securite:door", tokens.operator, { method: "PATCH", body: JSON.stringify({ autonomous: true }) })).status).toBe(403);
+    expect((await ai.shell('goto "Poste de sécurité"')).lines[0]).toContain("on its way to Poste de sécurité");
+    await waitFor(() => runtime.campus.navigator.missionOf(deviceId)?.status === "arrived", 15000);
+    expect(runtime.campus.navigator.poseOf(deviceId)).toMatchObject({ levelId: "G" });
+    const door = runtime.doors.list().find((candidate) => candidate.name === "Porte Poste de sécurité")!;
+    expect(door.state).toBe("locked");
+    expect(door.changedBy).toBeDefined();
+    expect((await api("/campus/robots", tokens.viewer)).status).toBe(200);
+  }, 30_000);
+
+  it("shows_the_minimap_of_the_building_in_the_visual_shell_when_it_is_switched_on", async () => {
+    const ai = await makeAi({ scopes: ["ai:shell", "map:read"] });
+    const viewOf = async () => {
+      const ticket = await (await api(`/ai/${ai.id}/view-ticket`, tokens.admin, { method: "POST", body: JSON.stringify({ mode: "human" }) })).json() as { url: string };
+      const page = await fetch(`${base}${ticket.url}`);
+      const token = /data-token="([^"]+)"/.exec(await page.text())![1]!;
+      return (path: string, init: RequestInit = {}) => fetch(`${base}/api/ai/${ai.id}/view/${path}`, { ...init, headers: { "x-view-token": token, "content-type": "application/json" } });
+    };
+    const view = await viewOf();
+    expect(((await (await view("frames")).json()) as { map?: unknown }).map).toBeUndefined();
+    expect((await ai.shell("minimap on")).lines[0]).toContain("Minimap on");
+    const shown = (await (await view("frames")).json()) as { map: { levelId: string; places: unknown[]; doors: unknown[] } };
+    expect(shown.map.levelId).toBe("G");
+    expect(shown.map.places.length).toBeGreaterThan(5);
+    expect(shown.map.doors.length).toBeGreaterThan(3);
+    expect((await ai.shell("minimap L1")).lines[0]).toContain("1er étage");
+    expect(((await (await view("frames")).json()) as { map: { levelId: string } }).map.levelId).toBe("L1");
+    // The tile of the view switches it off, and a level tab switches it on again.
+    expect(await (await view("minimap", { method: "POST", body: "{}" })).json()).toMatchObject({ on: false });
+    expect(((await (await view("frames")).json()) as { map?: unknown }).map).toBeUndefined();
+    expect(await (await view("minimap", { method: "POST", body: JSON.stringify({ levelId: "L2" }) })).json()).toMatchObject({ on: true, levelId: "L2" });
+    expect((await ai.shell("minimap atlantis")).ok).toBe(false);
+    expect((await ai.shell("minimap off")).lines[0]).toBe("Minimap off");
   });
 
   it("gives_an_order_no_more_than_the_person_who_wrote_it_may_do", async () => {

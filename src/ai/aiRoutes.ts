@@ -10,6 +10,9 @@ import { AiShell, type ShellDependencies } from "./aiShell.js";
 import { aiIdOf, type AiSessions } from "./aiSessions.js";
 import type { MessageService } from "../messages/messageService.js";
 import type { AiViews, ViewMode } from "./aiViews.js";
+import type { CampusStore } from "../campus/campusStore.js";
+import type { Navigator } from "../campus/navigator.js";
+import { minimapOf } from "./minimap.js";
 
 const HUD_SCRIPT = readFileSync(new URL("./hud/hud.js", import.meta.url), "utf8");
 const HUD_STYLE = readFileSync(new URL("./hud/hud.css", import.meta.url), "utf8");
@@ -21,6 +24,8 @@ const MAX_TRANSCRIPT_WAIT_MS = 25_000;
 const VIEW_VOICE_LINES = 6;
 
 export interface AiRouteDependencies {
+  /** The map of the building and the robots on it, for the minimap of the visual shell. */
+  campus: { store: Pick<CampusStore, "get">; navigator: Pick<Navigator, "allPoses" | "missions"> };
   apiKeys: ApiKeyService;
   sessions: AiSessions;
   views: AiViews;
@@ -161,6 +166,11 @@ export function aiRoutes(deps: AiRouteDependencies): express.Router {
     };
   };
 
+  const minimapFor = (aiId: string) => {
+    const wanted = deps.sessions.session(aiId).ui.map;
+    return wanted?.on ? minimapOf(deps.campus.store.get(), deps.campus.navigator.allPoses(), deps.campus.navigator.missions(), (id) => deps.deviceName(id) ?? id, wanted.levelId) : undefined;
+  };
+
   const page = (mode: ViewMode): RequestHandler => (req, res, next) => {
     const aiId = String(req.params.aiId);
     const token = AI_ID.test(aiId) ? deps.views.redeem(String(req.query.ticket ?? ""), aiId, mode) : null;
@@ -178,7 +188,17 @@ export function aiRoutes(deps: AiRouteDependencies): express.Router {
       cameras: deps.sessions.framesOf(aiId).map((frame) => cameraEntry(key, frame)),
       ui: deps.sessions.session(aiId).ui,
       voice: voiceOf(aiId),
+      map: minimapFor(aiId),
     });
+  });
+
+  /** The minimap is switched from the view too: a tap on its tile, as with the shell verb. A level may be asked for. */
+  router.post("/:aiId/view/minimap", asViewer("human", "humanified"), express.json({ limit: "1kb" }), (req, res) => {
+    const aiId = String(req.params.aiId);
+    const { levelId } = z.object({ levelId: z.string().max(40).optional() }).parse(req.body ?? {});
+    const ui = deps.sessions.session(aiId).ui;
+    ui.map = levelId ? { on: true, levelId } : { on: !ui.map?.on, levelId: ui.map?.levelId };
+    res.json(ui.map);
   });
 
   /** A photo for a card, read with the access level of the AI, so a restricted profile has none. */

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { DeviceLinkClient, fingerprint, formatFingerprint, generateIdentity, type Identity } from "@ctos/contract/link";
 import type { ActionSpec } from "@ctos/contract";
 import jpeg from "jpeg-js";
+import { SimulatedNavigation, navigationActions } from "./campusSimulator.js";
 
 const SERVER_URL = (process.env.SERVER_URL ?? "http://localhost:8080").replace(/\/$/, "");
 const IDENTITY_DIR = process.env.IDENTITY_DIR ?? "./data/simulator";
@@ -32,6 +33,7 @@ const buddyActions: ActionSpec[] = [
       { name: "linear", type: "number", required: true, description: "Speed in m/s", min: -0.5, max: 0.5 },
       { name: "angular", type: "number", required: true, description: "Turn rate in rad/s", min: -1, max: 1 },
     ] },
+  ...navigationActions,
 ];
 
 const roverActions: ActionSpec[] = [
@@ -119,6 +121,7 @@ async function run(device: (typeof SIMULATED)[number], serverKey: string): Promi
   let battery = device.battery;
   let videoTimer: NodeJS.Timeout | undefined;
   let tick = 0;
+  const navigation = device.protocol === "buddy.v1" ? new SimulatedNavigation() : undefined;
   const client: DeviceLinkClient = new DeviceLinkClient({
     url: `${SERVER_URL.replace(/^http/, "ws")}/api/ws/device`,
     deviceId,
@@ -132,6 +135,11 @@ async function run(device: (typeof SIMULATED)[number], serverKey: string): Promi
     },
     onStateChange: (state, detail) => console.log(`[${device.name}] ${state}${detail ? ` (${detail})` : ""}`),
     onCommand: async (command) => {
+      if (navigation && ["follow_route", "set_pose", "set_dock_pose", "stop"].includes(command.action)) {
+        const failure = navigation.handle(command.action, command.params);
+        if (command.direct) return;
+        return failure ? { status: "failed", message: failure } : { status: "succeeded" };
+      }
       if (command.direct) return;
       await new Promise((resolve) => setTimeout(resolve, ORDER_DURATION_MS));
       console.log(`[${device.name}] did ${command.action}`);
@@ -141,7 +149,7 @@ async function run(device: (typeof SIMULATED)[number], serverKey: string): Promi
   client.start();
   setInterval(() => {
     if (Math.random() < 0.05) battery = Math.max(1, battery - 1);
-    client.sendTelemetry(battery, { temperatureC: Number((35 + Math.random() * 8).toFixed(1)), signalDbm: -40 - Math.floor(Math.random() * 25) });
+    client.sendTelemetry(battery, { temperatureC: Number((35 + Math.random() * 8).toFixed(1)), signalDbm: -40 - Math.floor(Math.random() * 25), ...navigation?.readings() });
   }, TELEMETRY_INTERVAL_MS);
 }
 

@@ -55,6 +55,8 @@ export interface AiUiState {
   doors?: { name: string; state: string; hasAccess: boolean; at: string }[];
   /** Camera the view should show. */
   focus?: string;
+  /** The minimap of the building, on when the AI or a person turned it on. The level is the one asked for, else the one of the robot. */
+  map?: { on: boolean; levelId?: string };
 }
 
 /** An AI that did nothing for this long is shown as idle. */
