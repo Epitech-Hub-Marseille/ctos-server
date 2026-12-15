@@ -124,7 +124,7 @@ for (const level of LEVELS) {
 
   const visits = new Map();
   for (const spot of level.spots) {
-    const nodeId = onBackbone(spot.at, `${L}:${spot.id}`);
+    const nodeId = onBackbone(spot.at ?? pole(spot.poly).map(Math.round), `${L}:${spot.id}`);
     visits.set(spot.id, nodeId);
     places.push({ id: `${L}:${spot.id}`, name: spot.name, aliases: spot.aliases ?? [], kind: spot.kind, levelId: L, nodeId, polygon: spot.poly.map(metres), approximate: true });
   }

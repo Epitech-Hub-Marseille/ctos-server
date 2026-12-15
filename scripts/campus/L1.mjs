@@ -2,7 +2,7 @@
 // `area` is the surface written on the plan for the room (m2). It is only used to check the polygons.
 // Rooms that the architect's trace of the walls (unifi.mjs) closes take their outline and their door from it: `seeds` are points inside them.
 // The others (open areas split by partitions the trace does not have) keep the outline read off the PDF.
-import { areaOf, doorOf, lifts, outline } from "./unifi.mjs";
+import { areaOf, doorNear, doorOf, hullOfWalls, lifts, outline, sections } from "./unifi.mjs";
 export const level = { id: "L1", name: "1er étage", order: 1, sheet: "5-2" };
 
 // Walkable backbone: found by tools/route.mjs between the ends and junctions of the evacuation route the architect drew, in the free space of the trace.
@@ -26,6 +26,11 @@ const T = (id, name, area, seeds, hint, extra = {}) => {
   if (!door) console.warn(`WARNING L1 ${id}: no door in the trace, the one of the PDF is kept`);
   return R(id, name, area, outline(seeds), door ?? hint, { ...extra, exact: Boolean(door) });
 };
+// Blocks of toilets: the hull of the walls the trace has inside a rough frame around the block.
+const wcOuest = hullOfWalls([[935, 1160], [1060, 1150], [1130, 1320], [1030, 1370], [940, 1230]]);
+const wcEst = [[1701, 1366], [1726, 1386], [1786, 1434], [1843, 1361], [1914, 1273], [1921, 1265], [1835, 1198], [1819, 1218], [1783, 1265], [1740, 1315]]; // the outer walls of the block, from the trace
+// The stairs C and D of the east core: the shaft between the two long walls.
+const escCD = [[1910, 1100], [2025, 938], [2090, 972], [1962, 1150]];
 export const rooms = [
   T("labo", "Grand labo", 77.5, [[602, 489]], [770, 545], { aliases: ["labo"] }),
   T("serveur", "Local serveur", 10.53, [[801, 426]], [815, 500], { aliases: ["serveur"], doorKind: "manual", via: "labo", kind: "technical" }),
@@ -45,12 +50,44 @@ export const rooms = [
   T("wc-nord", "Sanitaires 1er étage nord", null, [[811, 718], [754, 709], [788, 784]], [812, 720], { aliases: ["wc nord 1er"], doorKind: "open", kind: "toilets" }),
   // The open area of the south-east: the trace has no walls between these three, the partitions are read off the PDF.
   R("ped-1-7", "Pédagogie 1.7", 89.22, [[1333, 1343], [1578, 1220], [1605, 1186], [1663, 1184], [1717, 1227], [1702, 1282], [1688, 1300], [1619, 1387], [1628, 1450], [1487, 1516], [1426, 1544]], [1625, 1420], { aliases: ["salle 1.7", "1.7"] }),
-  R("convivialite", "Espace convivialité", 59.2, [[1062, 1558], [1238, 1558], [1338, 1590], [1412, 1553], [1450, 1597], [1146, 1740]], [1150, 1560], { aliases: ["convivialite", "espace de convivialité"], doorKind: "open" }),
-  R("agrement", "Espace agrément 1.10", 14.94, [[1622, 1392], [1696, 1398], [1696, 1500], [1600, 1500], [1628, 1452]], [1660, 1500], { aliases: ["agrement", "espace agrement"], doorKind: "open" }),
-  R("wc-ouest", "Sanitaires 1er étage ouest", null, [[950, 1207], [1045, 1162], [1117, 1308], [1020, 1357]], [963, 1250], { aliases: ["wc ouest 1er"], doorKind: "open", kind: "toilets" }),
-  R("wc-est", "Sanitaires 1er étage est", null, [[1735, 1330], [1790, 1210], [1925, 1262], [1875, 1440], [1790, 1445]], [1745, 1355], { aliases: ["wc est 1er"], doorKind: "open", kind: "toilets", approximate: true }),
+  // The toilets are blocks of cabins: the outline is the hull of the walls of the block, and the door is the leaf of the trace on its side of the corridor.
+  R("wc-ouest", "Sanitaires 1er étage ouest", null, wcOuest, doorNear([1021, 1182], 40) ?? [1021, 1182], { aliases: ["wc ouest 1er"], doorKind: "open", kind: "toilets", exact: true }),
+  R("wc-est", "Sanitaires 1er étage est", null, wcEst, doorNear([1743, 1338], 40) ?? [1743, 1338], { aliases: ["wc est 1er"], doorKind: "open", kind: "toilets", exact: true }),
 ];
 
+// Circulation, cut in sections so that a robot can be told where in a corridor it is or be sent to one of them. The outlines are the free parts of
+// the trace, shared out between the groups of seeds by distance; the cuts fall at the pillars and doors of the plan.
+const ped17 = rooms.find((r) => r.id === "ped-1-7").poly;
+const section = (id, name, poly, extra = {}) => ({ id, name, kind: "circulation", poly, ...extra });
+const south = sections([1508, 1438], {
+  conv: [[1100, 1590], [1180, 1610], [1300, 1625], [1400, 1600]],
+  mid: [[1480, 1560], [1540, 1535]],
+  agr: [[1705, 1465]],
+  est: [[1790, 1440], [1850, 1400], [1890, 1340]],
+}, [ped17, wcEst]);
+const west = sections([706, 743], {
+  nord: [[794, 552], [868, 724], [895, 789], [822, 812], [766, 838]],
+  haut: [[706, 743], [746, 831], [766, 873], [830, 1007], [840, 1043]],
+  milieu: [[896, 1159], [906, 1169], [918, 1194], [918, 1230]],
+  bas: [[950, 1262], [1006, 1388], [1033, 1431], [1071, 1487]],
+}, [wcOuest]);
+const east = sections([1948, 1044], {
+  lifts: [[1880, 950], [1940, 960]],
+  escaliers: [[1900, 1060], [1960, 1160], [1990, 1220]],
+}, [escCD]);
+const circulation = [
+  section("convivialite", "Espace convivialité", south.conv, { aliases: ["convivialite", "espace de convivialité"], area: 59.2 }),
+  section("couloir-sud", "Couloir sud (devant le vide sur le hall)", south.mid, { aliases: ["couloir sud"] }),
+  section("agrement", "Espace agrément 1.10", south.agr, { aliases: ["agrement", "espace agrement"], area: 14.94 }),
+  section("couloir-est", "Couloir est (vers les bureaux 1.9)", south.est, { aliases: ["couloir est"] }),
+  section("couloir-nord", "Couloir nord (devant le labo)", west.nord, { aliases: ["couloir nord"] }),
+  section("couloir-ouest-haut", "Couloir ouest nord", west.haut, { aliases: ["couloir ouest haut"] }),
+  section("couloir-ouest-milieu", "Couloir ouest centre", west.milieu),
+  section("couloir-ouest-bas", "Couloir ouest sud", west.bas),
+  section("palier-lifts-est", "Palier des ascenseurs est (1er étage)", east.lifts, { aliases: ["palier ascenseurs est"] }),
+  section("palier-esc-est", "Palier des escaliers C et D (1er étage)", east.escaliers, { aliases: ["palier escaliers est"] }),
+  section("palier-lifts-ouest", "Palier des ascenseurs ouest (1er étage)", outline([[1137, 1012]]), { aliases: ["palier ascenseurs ouest"] }),
+];
 /** The convex hull of the rectangles of the lifts of a bank: the lift shafts the architect traced. */
 function hull(points) {
   const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -66,5 +103,6 @@ export const spots = [
   { id: "lift-est", name: "Ascenseurs est (1er étage)", kind: "lift", at: [1900, 960], poly: bank(false), aliases: ["ascenseur est", "ascenseurs est"] },
   { id: "esc-e", name: "Escalier E (1er étage)", kind: "stairs", at: [706, 700], poly: [[640, 570], [770, 540], [790, 650], [680, 700]] },
   { id: "esc-ab", name: "Escaliers A et B (1er étage)", kind: "stairs", at: [940, 1160], poly: outline([[903, 992]]) },
-  { id: "esc-cd", name: "Escaliers C et D (1er étage)", kind: "stairs", at: [1925, 1060], poly: [[1950, 1000], [2060, 1000], [2000, 1180], [1930, 1190]] },
+  { id: "esc-cd", name: "Escaliers C et D (1er étage)", kind: "stairs", at: [1900, 1075], poly: escCD },
+  ...circulation,
 ];

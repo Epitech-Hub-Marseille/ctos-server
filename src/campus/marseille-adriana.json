@@ -703,20 +703,925 @@
    "nodeId": "L1:esc-cd",
    "polygon": [
     [
-     54.33,
-     29.99
+     52.92,
+     26.46
     ],
     [
-     58.21,
-     29.99
+     56.97,
+     32.17
+    ],
+    [
+     59.27,
+     30.97
+    ],
+    [
+     54.75,
+     24.69
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:convivialite",
+   "name": "Espace convivialité",
+   "aliases": [
+    "convivialite",
+    "espace de convivialité"
+   ],
+   "kind": "circulation",
+   "levelId": "L1",
+   "nodeId": "L1:convivialite",
+   "polygon": [
+    [
+     22.68,
+     15.06
+    ],
+    [
+     29.56,
+     9.98
+    ],
+    [
+     31.64,
+     8.71
+    ],
+    [
+     32.91,
+     9.14
+    ],
+    [
+     35.31,
+     10.27
+    ],
+    [
+     35.56,
+     9.95
+    ],
+    [
+     36.05,
+     10.16
+    ],
+    [
+     36.79,
+     8.68
+    ],
+    [
+     26.14,
+     3.7
+    ],
+    [
+     21.2,
+     14.22
+    ],
+    [
+     22.68,
+     14.92
+    ],
+    [
+     22.68,
+     15.03
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:couloir-sud",
+   "name": "Couloir sud (devant le vide sur le hall)",
+   "aliases": [
+    "couloir sud"
+   ],
+   "kind": "circulation",
+   "levelId": "L1",
+   "nodeId": "L1:main:27",
+   "polygon": [
+    [
+     42.19,
+     13.65
+    ],
+    [
+     43.25,
+     11.08
+    ],
+    [
+     41.87,
+     11.04
+    ],
+    [
+     36.87,
+     8.68
+    ],
+    [
+     36.76,
+     8.68
+    ],
+    [
+     36.83,
+     8.89
+    ],
+    [
+     36.23,
+     10.2
+    ],
+    [
+     36.44,
+     10.3
+    ],
+    [
+     36.23,
+     10.97
+    ],
+    [
+     37.36,
+     11.32
+    ],
+    [
+     42.19,
+     13.62
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:agrement",
+   "name": "Espace agrément 1.10",
+   "aliases": [
+    "agrement",
+    "espace agrement"
+   ],
+   "kind": "circulation",
+   "levelId": "L1",
+   "nodeId": "L1:agrement",
+   "polygon": [
+    [
+     45.51,
+     19.65
+    ],
+    [
+     46.07,
+     17.82
+    ],
+    [
+     45.3,
+     16.72
+    ],
+    [
+     46.74,
+     15.59
+    ],
+    [
+     47.94,
+     11.47
+    ],
+    [
+     46.21,
+     10.65
+    ],
+    [
+     46.11,
+     10.65
+    ],
+    [
+     45.97,
+     11.15
+    ],
+    [
+     43.29,
+     11.11
+    ],
+    [
+     42.23,
+     13.62
+    ],
+    [
+     42.86,
+     13.97
+    ],
+    [
+     43.11,
+     13.48
+    ],
+    [
+     43.81,
+     13.72
+    ],
+    [
+     43.53,
+     14.43
+    ],
+    [
+     42.97,
+     14.18
+    ],
+    [
+     42.72,
+     15.8
+    ],
+    [
+     42.86,
+     15.87
+    ],
+    [
+     42.79,
+     16.23
+    ],
+    [
+     45.51,
+     19.61
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:couloir-est",
+   "name": "Couloir est (vers les bureaux 1.9)",
+   "aliases": [
+    "couloir est"
+   ],
+   "kind": "circulation",
+   "levelId": "L1",
+   "nodeId": "L1:south2:3",
+   "polygon": [
+    [
+     52.63,
+     19.68
+    ],
+    [
+     53.73,
+     18.87
+    ],
+    [
+     53.8,
+     18.63
+    ],
+    [
+     48.51,
+     12.06
+    ],
+    [
+     48.4,
+     11.68
+    ],
+    [
+     47.91,
+     11.54
+    ],
+    [
+     46.74,
+     15.52
+    ],
+    [
+     48.44,
+     14.32
+    ],
+    [
+     52.63,
+     19.65
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:couloir-nord",
+   "name": "Couloir nord (devant le labo)",
+   "aliases": [
+    "couloir nord"
+   ],
+   "kind": "circulation",
+   "levelId": "L1",
+   "nodeId": "L1:couloir-nord",
+   "polygon": [
+    [
+     15.28,
+     48.47
+    ],
+    [
+     15.06,
+     44.17
+    ],
+    [
+     16.83,
+     40.29
+    ],
+    [
+     17.67,
+     40.18
+    ],
+    [
+     17.6,
+     38.81
+    ],
+    [
+     18.03,
+     37.43
+    ],
+    [
+     13.44,
+     35.31
+    ],
+    [
+     13.16,
+     35.07
+    ],
+    [
+     11.96,
+     35.07
+    ],
+    [
+     12.45,
+     36.51
+    ],
+    [
+     15.98,
+     38.17
+    ],
+    [
+     12.28,
+     46.18
+    ],
+    [
+     13.79,
+     46.88
+    ],
+    [
+     13.48,
+     47.66
+    ],
+    [
+     15.28,
+     48.44
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:couloir-ouest-haut",
+   "name": "Couloir ouest nord",
+   "aliases": [
+    "couloir ouest haut"
+   ],
+   "kind": "circulation",
+   "levelId": "L1",
+   "nodeId": "L1:couloir-ouest-haut",
+   "polygon": [
+    [
+     10.97,
+     39.58
+    ],
+    [
+     12.49,
+     36.58
+    ],
+    [
+     11.96,
+     35.07
+    ],
+    [
+     13.19,
+     35.07
+    ],
+    [
+     17.04,
+     26.95
+    ],
+    [
+     17.04,
+     26.81
+    ],
+    [
+     15.06,
+     25.86
+    ],
+    [
+     14.75,
+     26.28
+    ],
+    [
+     13.58,
+     28.89
+    ],
+    [
+     14.15,
+     29.32
+    ],
+    [
+     9.6,
+     38.91
+    ],
+    [
+     10.97,
+     39.55
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:couloir-ouest-milieu",
+   "name": "Couloir ouest centre",
+   "aliases": [],
+   "kind": "circulation",
+   "levelId": "L1",
+   "nodeId": "L1:main:8",
+   "polygon": [
+    [
+     17.04,
+     26.85
+    ],
+    [
+     18.34,
+     24.13
+    ],
+    [
+     23.18,
+     26.42
+    ],
+    [
+     23.35,
+     26.35
+    ],
+    [
+     24.13,
+     24.66
+    ],
+    [
+     24.13,
+     24.55
+    ],
+    [
+     22.72,
+     23.88
+    ],
+    [
+     22.58,
+     24.13
+    ],
+    [
+     22.4,
+     24.13
+    ],
+    [
+     20.92,
+     23.39
+    ],
+    [
+     19.79,
+     23.04
+    ],
+    [
+     19.12,
+     22.58
+    ],
+    [
+     19.3,
+     22.05
+    ],
+    [
+     17.57,
+     20.39
+    ],
+    [
+     14.99,
+     25.79
+    ],
+    [
+     17.04,
+     26.81
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:couloir-ouest-bas",
+   "name": "Couloir ouest sud",
+   "aliases": [],
+   "kind": "circulation",
+   "levelId": "L1",
+   "nodeId": "L1:couloir-ouest-bas",
+   "polygon": [
+    [
+     19.26,
+     22.05
+    ],
+    [
+     21.45,
+     17.67
+    ],
+    [
+     21.52,
+     17.14
+    ],
+    [
+     22.54,
+     15.06
+    ],
+    [
+     21.1,
+     14.43
+    ],
+    [
+     18.45,
+     20.18
+    ],
+    [
+     17.78,
+     20
+    ],
+    [
+     17.6,
+     20.32
+    ],
+    [
+     19.26,
+     22.01
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:palier-lifts-est",
+   "name": "Palier des ascenseurs est (1er étage)",
+   "aliases": [
+    "palier ascenseurs est"
+   ],
+   "kind": "circulation",
+   "levelId": "L1",
+   "nodeId": "L1:eastCore:11",
+   "polygon": [
+    [
+     52.74,
+     36.69
+    ],
+    [
+     54.57,
+     35.35
+    ],
+    [
+     52.99,
+     33.3
+    ],
+    [
+     52.6,
+     33.51
+    ],
+    [
+     52.95,
+     33.09
+    ],
+    [
+     53.38,
+     32.88
+    ],
+    [
+     53.06,
+     33.23
+    ],
+    [
+     54.68,
+     35.24
+    ],
+    [
+     56.13,
+     34.15
+    ],
+    [
+     54.61,
+     32.03
+    ],
+    [
+     54.22,
+     32.17
+    ],
+    [
+     54.26,
+     32
+    ],
+    [
+     55.03,
+     31.5
+    ],
+    [
+     56.76,
+     33.69
+    ],
+    [
+     57.96,
+     32.88
+    ],
+    [
+     58.03,
+     32.42
+    ],
+    [
+     60.78,
+     30.41
+    ],
+    [
+     59.2,
+     28.33
+    ],
+    [
+     57.29,
+     28.15
+    ],
+    [
+     58.63,
+     29.84
+    ],
+    [
+     58.6,
+     30.02
+    ],
+    [
+     59.27,
+     30.97
+    ],
+    [
+     56.97,
+     32.14
+    ],
+    [
+     54.79,
+     29.03
+    ],
+    [
+     52.88,
+     29.81
+    ],
+    [
+     49.49,
+     32.56
+    ],
+    [
+     51.08,
+     34.61
+    ],
+    [
+     51.86,
+     34.08
+    ],
+    [
+     51.19,
+     34.71
+    ],
+    [
+     52.74,
+     36.65
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:palier-esc-est",
+   "name": "Palier des escaliers C et D (1er étage)",
+   "aliases": [
+    "palier escaliers est"
+   ],
+   "kind": "circulation",
+   "levelId": "L1",
+   "nodeId": "L1:eastCore:6",
+   "polygon": [
+    [
+     53.13,
+     29.67
+    ],
+    [
+     54.75,
+     29.03
+    ],
+    [
+     52.92,
+     26.46
+    ],
+    [
+     52.95,
+     26.21
+    ],
+    [
+     53.48,
+     25.93
+    ],
+    [
+     54.72,
+     24.69
+    ],
+    [
+     57.26,
+     28.15
+    ],
+    [
+     59.16,
+     28.33
+    ],
+    [
+     54.82,
+     22.79
+    ],
+    [
+     52.03,
+     25.12
+    ],
+    [
+     51.89,
+     25.12
+    ],
+    [
+     51.29,
+     24.34
+    ],
+    [
+     51.4,
+     24.09
+    ],
+    [
+     54.29,
+     21.87
+    ],
+    [
+     54.47,
+     21.91
+    ],
+    [
+     54.86,
+     22.58
+    ],
+    [
+     55.32,
+     22.01
     ],
     [
      56.09,
-     23.64
+     21.41
     ],
     [
-     53.62,
-     23.28
+     55.35,
+     20.39
+    ],
+    [
+     53.87,
+     18.87
+    ],
+    [
+     52.74,
+     19.79
+    ],
+    [
+     53.38,
+     20.71
+    ],
+    [
+     50.38,
+     23.04
+    ],
+    [
+     50.24,
+     23.04
+    ],
+    [
+     49.67,
+     22.37
+    ],
+    [
+     48.47,
+     23.32
+    ],
+    [
+     53.2,
+     29.39
+    ],
+    [
+     53.13,
+     29.63
+    ]
+   ],
+   "approximate": true
+  },
+  {
+   "id": "L1:palier-lifts-ouest",
+   "name": "Palier des ascenseurs ouest (1er étage)",
+   "aliases": [
+    "palier ascenseurs ouest"
+   ],
+   "kind": "circulation",
+   "levelId": "L1",
+   "nodeId": "L1:lobbyWest:7",
+   "polygon": [
+    [
+     18.17,
+     37.39
+    ],
+    [
+     21.73,
+     29.74
+    ],
+    [
+     22.97,
+     30.3
+    ],
+    [
+     23,
+     30.44
+    ],
+    [
+     22.54,
+     30.3
+    ],
+    [
+     21.66,
+     32.31
+    ],
+    [
+     23.32,
+     33.09
+    ],
+    [
+     24.27,
+     31.19
+    ],
+    [
+     23.95,
+     30.94
+    ],
+    [
+     24.09,
+     30.83
+    ],
+    [
+     24.73,
+     31.19
+    ],
+    [
+     24.76,
+     31.33
+    ],
+    [
+     24.38,
+     31.19
+    ],
+    [
+     23.42,
+     33.16
+    ],
+    [
+     25.19,
+     34.04
+    ],
+    [
+     26.14,
+     32.03
+    ],
+    [
+     25.65,
+     31.64
+    ],
+    [
+     26.25,
+     31.82
+    ],
+    [
+     27.34,
+     29.49
+    ],
+    [
+     22.9,
+     27.41
+    ],
+    [
+     23.25,
+     26.53
+    ],
+    [
+     21.8,
+     25.89
+    ],
+    [
+     20.5,
+     28.54
+    ],
+    [
+     20.04,
+     28.33
+    ],
+    [
+     17.6,
+     33.51
+    ],
+    [
+     18.03,
+     33.9
+    ],
+    [
+     18.03,
+     34.08
+    ],
+    [
+     17.14,
+     35.63
+    ],
+    [
+     16.83,
+     36.76
+    ],
+    [
+     18.17,
+     37.36
     ]
    ],
    "approximate": true
@@ -1526,80 +2431,6 @@
    "approximate": false
   },
   {
-   "id": "L1:convivialite",
-   "name": "Espace convivialité",
-   "aliases": [
-    "convivialite",
-    "espace de convivialité"
-   ],
-   "kind": "room",
-   "levelId": "L1",
-   "nodeId": "L1:convivialite:in",
-   "areaM2": 59.2,
-   "polygon": [
-    [
-     23,
-     10.3
-    ],
-    [
-     29.21,
-     10.3
-    ],
-    [
-     32.74,
-     9.17
-    ],
-    [
-     35.35,
-     10.48
-    ],
-    [
-     36.69,
-     8.93
-    ],
-    [
-     25.96,
-     3.88
-    ]
-   ],
-   "approximate": false
-  },
-  {
-   "id": "L1:agrement",
-   "name": "Espace agrément 1.10",
-   "aliases": [
-    "agrement",
-    "espace agrement"
-   ],
-   "kind": "room",
-   "levelId": "L1",
-   "nodeId": "L1:agrement:in",
-   "areaM2": 14.94,
-   "polygon": [
-    [
-     42.76,
-     16.16
-    ],
-    [
-     45.37,
-     15.95
-    ],
-    [
-     45.37,
-     12.35
-    ],
-    [
-     41.98,
-     12.35
-    ],
-    [
-     42.97,
-     14.04
-    ]
-   ],
-   "approximate": false
-  },
-  {
    "id": "L1:wc-ouest",
    "name": "Sanitaires 1er étage ouest",
    "aliases": [
@@ -1610,20 +2441,36 @@
    "nodeId": "L1:wc-ouest:in",
    "polygon": [
     [
-     19.05,
-     22.68
+     19.16,
+     22.51
     ],
     [
-     22.4,
-     24.27
+     19.86,
+     23
     ],
     [
-     24.94,
-     19.12
+     22.51,
+     24.09
     ],
     [
-     21.52,
-     17.39
+     24.84,
+     18.94
+    ],
+    [
+     23.81,
+     17.99
+    ],
+    [
+     23.39,
+     17.82
+    ],
+    [
+     21.55,
+     17.53
+    ],
+    [
+     19.65,
+     21.52
     ]
    ],
    "approximate": false
@@ -1639,27 +2486,47 @@
    "nodeId": "L1:wc-est:in",
    "polygon": [
     [
-     46.74,
-     18.34
+     45.54,
+     17.07
     ],
     [
-     48.68,
-     22.58
+     46.43,
+     16.37
     ],
     [
-     53.45,
-     20.74
+     48.54,
+     14.68
     ],
     [
-     51.68,
-     14.46
+     50.55,
+     17.25
     ],
     [
-     48.68,
-     14.29
+     53.06,
+     20.36
+    ],
+    [
+     53.3,
+     20.64
+    ],
+    [
+     50.27,
+     23
+    ],
+    [
+     49.71,
+     22.3
+    ],
+    [
+     48.44,
+     20.64
+    ],
+    [
+     46.92,
+     18.87
     ]
    ],
-   "approximate": true
+   "approximate": false
   },
   {
    "id": "L2:lift-ouest",
@@ -2874,8 +3741,38 @@
   {
    "id": "L1:esc-cd",
    "levelId": "L1",
-   "x": 53.16,
-   "y": 28.05
+   "x": 52.63,
+   "y": 27.3
+  },
+  {
+   "id": "L1:convivialite",
+   "levelId": "L1",
+   "x": 27.55,
+   "y": 9.07
+  },
+  {
+   "id": "L1:agrement",
+   "levelId": "L1",
+   "x": 45.65,
+   "y": 12.14
+  },
+  {
+   "id": "L1:couloir-nord",
+   "levelId": "L1",
+   "x": 13.72,
+   "y": 45.4
+  },
+  {
+   "id": "L1:couloir-ouest-haut",
+   "levelId": "L1",
+   "x": 15.52,
+   "y": 27.8
+  },
+  {
+   "id": "L1:couloir-ouest-bas",
+   "levelId": "L1",
+   "x": 20.5,
+   "y": 17.5
   },
   {
    "id": "L1:labo:in",
@@ -2968,40 +3865,16 @@
    "y": 16.44
   },
   {
-   "id": "L1:convivialite:in",
-   "levelId": "L1",
-   "x": 27.38,
-   "y": 7.51
-  },
-  {
-   "id": "L1:agrement:in",
-   "levelId": "L1",
-   "x": 44.1,
-   "y": 13.62
-  },
-  {
    "id": "L1:wc-ouest:in",
    "levelId": "L1",
-   "x": 20.71,
-   "y": 22.05
+   "x": 21.98,
+   "y": 20.85
   },
   {
    "id": "L1:wc-est:in",
    "levelId": "L1",
-   "x": 48.75,
-   "y": 18.56
-  },
-  {
-   "id": "L1:ped-1-4:seuil",
-   "levelId": "L1",
-   "x": 15.63,
-   "y": 27.55
-  },
-  {
-   "id": "L1:bur-1-5:seuil",
-   "levelId": "L1",
-   "x": 20.43,
-   "y": 17.67
+   "x": 48.51,
+   "y": 17.78
   },
   {
    "id": "L1:ped-1-8:seuil",
@@ -3022,28 +3895,10 @@
    "y": 14.99
   },
   {
-   "id": "L1:convivialite:seuil",
-   "levelId": "L1",
-   "x": 26.11,
-   "y": 9.07
-  },
-  {
-   "id": "L1:agrement:seuil",
-   "levelId": "L1",
-   "x": 44.1,
-   "y": 12.1
-  },
-  {
-   "id": "L1:wc-ouest:seuil",
-   "levelId": "L1",
-   "x": 19.54,
-   "y": 23.71
-  },
-  {
    "id": "L1:wc-est:seuil",
    "levelId": "L1",
-   "x": 46.32,
-   "y": 19.47
+   "x": 45.83,
+   "y": 18.84
   },
   {
    "id": "L2:north:0",
@@ -3537,12 +4392,12 @@
   },
   {
    "a": "L1:ped-1-4:in",
-   "b": "L1:ped-1-4:seuil",
+   "b": "L1:couloir-ouest-haut",
    "doorId": "L1:ped-1-4:door"
   },
   {
    "a": "L1:bur-1-5:in",
-   "b": "L1:bur-1-5:seuil",
+   "b": "L1:couloir-ouest-bas",
    "doorId": "L1:bur-1-5:door"
   },
   {
@@ -3591,18 +4446,8 @@
    "doorId": "L1:ped-1-7:door"
   },
   {
-   "a": "L1:convivialite:in",
-   "b": "L1:convivialite:seuil",
-   "doorId": "L1:convivialite:door"
-  },
-  {
-   "a": "L1:agrement:in",
-   "b": "L1:agrement:seuil",
-   "doorId": "L1:agrement:door"
-  },
-  {
    "a": "L1:wc-ouest:in",
-   "b": "L1:wc-ouest:seuil",
+   "b": "L1:lobbyWest:4",
    "doorId": "L1:wc-ouest:door"
   },
   {
@@ -3632,10 +4477,10 @@
   },
   {
    "a": "L1:main:5",
-   "b": "L1:ped-1-4:seuil"
+   "b": "L1:couloir-ouest-haut"
   },
   {
-   "a": "L1:ped-1-4:seuil",
+   "a": "L1:couloir-ouest-haut",
    "b": "L1:main:6"
   },
   {
@@ -3656,10 +4501,10 @@
   },
   {
    "a": "L1:main:10",
-   "b": "L1:bur-1-5:seuil"
+   "b": "L1:couloir-ouest-bas"
   },
   {
-   "a": "L1:bur-1-5:seuil",
+   "a": "L1:couloir-ouest-bas",
    "b": "L1:main:11"
   },
   {
@@ -3692,10 +4537,10 @@
   },
   {
    "a": "L1:main:18",
-   "b": "L1:convivialite:seuil"
+   "b": "L1:convivialite"
   },
   {
-   "a": "L1:convivialite:seuil",
+   "a": "L1:convivialite",
    "b": "L1:main:19"
   },
   {
@@ -3732,14 +4577,14 @@
   },
   {
    "a": "L1:main:27",
-   "b": "L1:agrement:seuil"
-  },
-  {
-   "a": "L1:agrement:seuil",
    "b": "L1:south:1"
   },
   {
    "a": "L1:south:1",
+   "b": "L1:agrement"
+  },
+  {
+   "a": "L1:agrement",
    "b": "L1:south2:1"
   },
   {
@@ -3824,6 +4669,10 @@
   },
   {
    "a": "L1:northEast:1",
+   "b": "L1:couloir-nord"
+  },
+  {
+   "a": "L1:couloir-nord",
    "b": "L1:northEast:2"
   },
   {
@@ -3884,10 +4733,6 @@
   },
   {
    "a": "L1:esc-ab",
-   "b": "L1:wc-ouest:seuil"
-  },
-  {
-   "a": "L1:wc-ouest:seuil",
    "b": "L1:lobbyWest:4"
   },
   {
@@ -4295,29 +5140,11 @@
    "autonomous": false
   },
   {
-   "id": "L1:convivialite:door",
-   "name": "Ouverture Espace convivialité",
-   "levelId": "L1",
-   "x": 26.11,
-   "y": 10.23,
-   "kind": "open",
-   "autonomous": false
-  },
-  {
-   "id": "L1:agrement:door",
-   "name": "Ouverture Espace agrément 1.10",
-   "levelId": "L1",
-   "x": 44.1,
-   "y": 12.35,
-   "kind": "open",
-   "autonomous": false
-  },
-  {
    "id": "L1:wc-ouest:door",
    "name": "Ouverture Sanitaires 1er étage ouest",
    "levelId": "L1",
-   "x": 19.83,
-   "y": 23.07,
+   "x": 21.94,
+   "y": 23.85,
    "kind": "open",
    "autonomous": false
   },
@@ -4325,8 +5152,8 @@
    "id": "L1:wc-est:door",
    "name": "Ouverture Sanitaires 1er étage est",
    "levelId": "L1",
-   "x": 47.1,
-   "y": 18.84,
+   "x": 46.81,
+   "y": 18.06,
    "kind": "open",
    "autonomous": false
   },
