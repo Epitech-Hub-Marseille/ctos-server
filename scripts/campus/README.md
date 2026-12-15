@@ -14,4 +14,16 @@ How the numbers were found:
   the drawn one and warns of any way that still crosses a wall. Doors marked `unchecked` are technical rooms whose door the plan does not show.
 - `picture-boxes.json` is the crop of the plan picture of each level (`ctOS/public/campus/*.png`), in plan points. Redo the pictures when it changes.
 
+Level 1 is different since the first floor was traced by hand over the plan in the UniFi design tool (`unifi-innerspace-floor_1-data.json`,
+kept out of the repository because of its size):
+
+- `tools/unifi-import.mjs` keeps the walls, door leaves and lifts of that trace in `unifi-l1.json`, moved onto the plan points of the PDF (the offset
+  was found by laying the traced walls over the walls of the PDF).
+- `unifi.mjs` cuts the plan by those walls: a room is the part around a `seed` point (areas match the plan labels within a few percent, which is
+  how the registration was checked). Door leaves give the doors, the lift rectangles give the lifts, and the builder checks routes against them.
+- `tools/route.mjs` finds the circulation paths of level 1 in the free space between the walls, away from them, between the ends and junctions
+  it is given. Paste its output in `L1.mjs`.
+- Rooms with no wall between them in the trace (1.7, convivialité, agrément, the toilets) keep the outline read off the PDF.
+- The same file has the second floor (`Etage 2`), not used yet.
+
 What is not on the map: the other tenants' premises (ERP N and X), the parking and the void above the amphitheatre; the east core on level 2.
