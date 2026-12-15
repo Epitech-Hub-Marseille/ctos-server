@@ -40,8 +40,9 @@ export const rooms = [
   T("bur-1-5", "Bureau 1.5", 15.7, [[895, 1354]], [967, 1360], { aliases: ["bureau 1.5", "1.5"] }),
   T("ped-1-6a", "Pédagogie 1.6 ouest", 60.61, [[1006, 1588]], [1060, 1561], { aliases: ["salle 1.6 ouest", "1.6 ouest"] }),
   T("ped-1-6b", "Pédagogie 1.6 centre", 93.27, [[1239, 1421]], [1124, 1316], { aliases: ["salle 1.6 centre", "1.6 centre"], doorKind: "open" }),
-  // Two rooms side by side that the plan names 1.2 once: the trace has two walled halves.
-  T("bur-1-2", "Bureau 1.2", 33.67, [[989, 768], [1038, 866]], [936, 800], { aliases: ["bureau 1.2", "1.2"] }),
+  // The plan names 1.2 once: the trace has two walled halves, so two places.
+  T("bur-1-2", "Bureau 1.2", null, [[1038, 866]], [936, 800], { aliases: ["bureau 1.2", "1.2"] }),
+  T("bur-1-2-nord", "Bureau 1.2 (partie nord)", null, [[989, 768]], [936, 760], { aliases: ["bureau 1.2 nord"] }),
   // The trace has no wall between 1.12 and 1.11, they are one room with two names.
   T("bur-1-12", "Bureau 1.12 et Pédagogie 1.11", 38.28, [[1175, 1155]], [1075, 1118], { aliases: ["bureau 1.12", "1.12", "salle 1.11", "pédagogie 1.11", "1.11"] }),
   T("ped-1-8", "Pédagogie 1.8", 47.18, [[1773, 1085]], [1790, 1205], { aliases: ["salle 1.8", "1.8"] }),
@@ -64,12 +65,14 @@ const south = sections([1508, 1438], {
   mid: [[1480, 1560], [1540, 1535]],
   agr: [[1705, 1465]],
   est: [[1790, 1440], [1850, 1400], [1890, 1340]],
+  wcs: [[1700, 1290]],
 }, [ped17, wcEst]);
 const west = sections([706, 743], {
   nord: [[794, 552], [868, 724], [895, 789], [822, 812], [766, 838]],
   haut: [[706, 743], [746, 831], [766, 873], [830, 1007], [840, 1043]],
   milieu: [[896, 1159], [906, 1169], [918, 1194], [918, 1230]],
   bas: [[950, 1262], [1006, 1388], [1033, 1431], [1071, 1487]],
+  salle: [[1080, 1210]],
 }, [wcOuest]);
 const east = sections([1948, 1044], {
   lifts: [[1880, 950], [1940, 960]],
@@ -80,6 +83,8 @@ const circulation = [
   section("couloir-sud", "Couloir sud (devant le vide sur le hall)", south.mid, { aliases: ["couloir sud"] }),
   section("agrement", "Espace agrément 1.10", south.agr, { aliases: ["agrement", "espace agrement"], area: 14.94 }),
   section("couloir-est", "Couloir est (vers les bureaux 1.9)", south.est, { aliases: ["couloir est"] }),
+  section("couloir-wc-est", "Couloir devant les WC est", south.wcs, { aliases: ["couloir wc est"] }),
+  section("couloir-vers-1-6", "Passage vers la salle 1.6 centre", west.salle),
   section("couloir-nord", "Couloir nord (devant le labo)", west.nord, { aliases: ["couloir nord"] }),
   section("couloir-ouest-haut", "Couloir ouest nord", west.haut, { aliases: ["couloir ouest haut"] }),
   section("couloir-ouest-milieu", "Couloir ouest centre", west.milieu),
@@ -106,3 +111,6 @@ export const spots = [
   { id: "esc-cd", name: "Escaliers C et D (1er étage)", kind: "stairs", at: [1900, 1075], poly: escCD },
   ...circulation,
 ];
+
+// What the floors have in common (stairs, lifts, toilets) is traced once, here, and used by the ground floor too.
+export { bank as liftBank, escCD, wcOuest };

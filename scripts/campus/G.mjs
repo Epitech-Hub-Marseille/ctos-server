@@ -1,5 +1,14 @@
 // Ground floor (sheet 5-1, turned upright). Same conventions as L1.mjs.
 // The circulation follows the band of "circulations horizontales communes" hatched on the plan.
+import { readFileSync } from "node:fs";
+import { liftBank, escCD, wcOuest } from "./L1.mjs";
+import { doorNear, outline } from "./unifi.mjs";
+import { reachSections } from "./reach.mjs";
+
+// The stairs, lifts and toilets stand on the same spot on every floor. The trace of level 1 lies on this sheet shifted by this much (found by
+// laying its walls over the walls of the ground floor: the lifts, the stairs C and D and the toilets fall on the ones drawn on this sheet).
+const SHIFT = [215.5, 33.5];
+const mv = (poly) => poly.map(([x, y]) => [Math.round(x + SHIFT[0]), Math.round(y + SHIFT[1])]);
 export const level = { id: "G", name: "Rez-de-chaussée", order: 0, sheet: "5-1" };
 
 export const paths = {
@@ -22,14 +31,35 @@ export const rooms = [
   R("local-menage", "Local ménage", null, [[1760, 1388], [1845, 1388], [1845, 1450], [1740, 1455]], [1745, 1420], { aliases: ["menage"], doorKind: "manual", kind: "technical" }),
   R("local-ssi", "Local SSI", null, [[1752, 1460], [1845, 1455], [1850, 1520], [1745, 1520]], [1748, 1490], { aliases: ["ssi"], doorKind: "manual", kind: "technical" }),
   R("poste-securite", "Poste de sécurité", null, [[1750, 1525], [1850, 1522], [1880, 1580], [1760, 1590]], [1755, 1555], { aliases: ["securite", "poste securite"] }),
-  R("wc-ouest", "Sanitaires du rez-de-chaussée", null, [[1158, 1247], [1383, 1160], [1432, 1330], [1300, 1395], [1230, 1395]], [1415, 1250], { aliases: ["wc", "toilettes", "sanitaires"], doorKind: "open", kind: "toilets", approximate: true }),
+  R("wc-ouest", "Sanitaires du rez-de-chaussée", null, mv(wcOuest), mv([doorNear([1021, 1182], 40) ?? [1021, 1182]])[0], { aliases: ["wc", "toilettes", "sanitaires"], doorKind: "open", kind: "toilets" }),
 ];
 export const spots = [
-  { id: "lift-ouest", name: "Ascenseurs ouest (rez-de-chaussée)", kind: "lift", at: [1300, 1060], poly: [[1170, 1040], [1400, 1040], [1420, 1150], [1200, 1150]], aliases: ["ascenseur ouest"] },
-  { id: "lift-est", name: "Ascenseurs est (rez-de-chaussée)", kind: "lift", at: [2110, 955], poly: [[2050, 940], [2200, 960], [2190, 1040], [2060, 1030]], aliases: ["ascenseur est"] },
+  { id: "lift-ouest", name: "Ascenseurs ouest (rez-de-chaussée)", kind: "lift", at: [1300, 1060], poly: mv(liftBank(true)), aliases: ["ascenseur ouest", "ascenseurs ouest"] },
+  { id: "lift-est", name: "Ascenseurs est (rez-de-chaussée)", kind: "lift", at: [2110, 955], poly: mv(liftBank(false)), aliases: ["ascenseur est", "ascenseurs est"] },
   { id: "esc-e", name: "Escalier E (rez-de-chaussée)", kind: "stairs", at: [900, 720], poly: [[780, 666], [971, 571], [1020, 682], [985, 700], [877, 757], [797, 803]] },
-  { id: "esc-a", name: "Escalier A (rez-de-chaussée)", kind: "stairs", at: [1095, 1215], poly: [[1033, 1090], [1137, 1130], [1140, 1190], [1060, 1190]] },
-  { id: "esc-cd", name: "Escaliers C et D (rez-de-chaussée)", kind: "stairs", at: [2125, 1000], poly: [[2150, 990], [2290, 1000], [2240, 1210], [2110, 1210]] },
+  { id: "esc-a", name: "Escaliers A et B (rez-de-chaussée)", kind: "stairs", at: [1095, 1215], poly: mv(outline([[903, 992]])), aliases: ["escalier a", "escalier b", "escaliers a et b"] },
+  { id: "esc-cd", name: "Escaliers C et D (rez-de-chaussée)", kind: "stairs", at: [2125, 1000], poly: mv(escCD) },
   { id: "sortie-1", name: "Entrée principale étudiants", kind: "entrance", at: [1810, 1795], poly: [[1780, 1790], [1880, 1830], [1860, 1870], [1760, 1850]], aliases: ["entree principale", "sortie 1", "entree"] },
   { id: "sortie-3", name: "Sortie 3 côté Ionis", kind: "entrance", at: [985, 1290], poly: [[950, 1270], [1010, 1280], [1000, 1320], [940, 1310]], aliases: ["sortie 3"] },
 ];
+
+// The galleries, cut in sections along the backbone: the floor within reach of each chain, as far as a wall allows.
+const walls = JSON.parse(readFileSync(new URL("./walls.json", import.meta.url), "utf8")).G;
+const cut = reachSections({
+  frame: [600, 150, 1800, 1850], walls, reach: 85,
+  blocked: [...rooms.map((r) => r.poly), ...spots.map((p) => p.poly)],
+  chains: {
+    ouest: paths.west,
+    estSud: paths.east.slice(0, 6),
+    est: paths.east.slice(5),
+    nord: paths.lobbyNorth,
+  },
+});
+const section = (id, name, poly, extra = {}) => ({ id, name, kind: "circulation", poly, ...extra });
+spots.push(
+  section("galerie-ouest", "Galerie ouest (rez-de-chaussée)", cut.ouest, { aliases: ["galerie ouest"] }),
+  section("galerie-est-sud", "Galerie est sud (rez-de-chaussée)", cut.estSud, { aliases: ["galerie est sud"] }),
+  section("galerie-est", "Galerie est (rez-de-chaussée)", cut.est, { aliases: ["galerie est"] }),
+  section("couloir-nord", "Couloir nord (rez-de-chaussée)", cut.nord, { aliases: ["couloir technique nord"] }),
+);
+
