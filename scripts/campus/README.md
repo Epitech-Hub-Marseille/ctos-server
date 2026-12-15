@@ -27,3 +27,9 @@ kept out of the repository because of its size):
 - The same file has the second floor (`Etage 2`), not used yet.
 
 What is not on the map: the other tenants' premises (ERP N and X), the parking and the void above the amphitheatre; the east core on level 2.
+
+## Ground floor
+
+`G.mjs` is drawn only from the trace (`unifi-g.json`, imported with `node tools/unifi-import.mjs <export.json> g`). `G_MISSING_DOORS` in
+`unifi.mjs` lists the doorways the plan draws and the trace lacks (they are needed to close a room). `tools/route-g.mjs` finds the backbone
+paths in the free space of the trace; paste its output into `G.mjs` after a change of the trace.

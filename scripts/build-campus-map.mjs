@@ -8,13 +8,14 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { level as G, paths as gPaths, rooms as gRooms, spots as gSpots } from "./campus/G.mjs";
 import { level as L1, paths as l1Paths, rooms as l1Rooms, spots as l1Spots } from "./campus/L1.mjs";
-import { unifiWalls } from "./campus/unifi.mjs";
+import { unifiWalls, g } from "./campus/unifi.mjs";
 import { level as L2, paths as l2Paths, rooms as l2Rooms, spots as l2Spots } from "./campus/L2.mjs";
 
 // Wall segments of the plans (partitions and walls) in plan points: a route must never cross one except through a door.
 const WALLS = JSON.parse(readFileSync(new URL("./campus/walls.json", import.meta.url), "utf8"));
 // Level 1 is checked against the walls the architect traced by hand, which are more complete than the lines of the PDF.
 WALLS.L1 = unifiWalls;
+WALLS.G = g.unifiWalls;
 const PT_PER_M = 28.3465;
 const PAD = 50;
 const round = (value) => Math.round(value * 100) / 100;

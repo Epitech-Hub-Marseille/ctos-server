@@ -8,8 +8,10 @@ import { contour } from "./contour.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** The trace of one level: its rooms (the parts of the plan the walls cut), doors, lifts, free space. `frame` is [x0, y0, width, height] in plan points. */
-export function loadTrace(file, [X0, Y0, W, H]) {
+/** `missingDoors`: leaves [ax, ay, bx, by] that the plan shows and the trace lacks (a doorway left open); they close the room like a traced leaf. */
+export function loadTrace(file, [X0, Y0, W, H], missingDoors = []) {
 const traced = JSON.parse(readFileSync(join(here, file), "utf8"));
+for (const [ax, ay, bx, by] of missingDoors) traced.walls.push({ kind: "door_wood", a: [ax, ay], b: [bx, by] });
 const unifiWalls = traced.walls.filter((w) => !w.kind.startsWith("door")).map((w) => [w.a[0], w.a[1], w.b[0], w.b[1]]);
 /** The doors: the line of the leaf, whose middle is where one walks through. */
 const unifiDoors = traced.walls.filter((w) => w.kind.startsWith("door")).map((w) => ({ at: [(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2], a: w.a, b: w.b }));
