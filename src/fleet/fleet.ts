@@ -68,14 +68,14 @@ interface LiveDevice {
 
 /** Something that overrides a device, for features that react to it. */
 export type DeviceActivity = { deviceId: string } & (
-  | { kind: "override"; actor: string; role: Role }
+  | { kind: "override"; actor: string; role: Role; isAgent?: boolean }
   | { kind: "released"; actor: string }
-  | { kind: "observation"; actor: string }
+  | { kind: "observation"; actor: string; isAgent?: boolean }
   | { kind: "enrolment"; actor: string; subject: string }
   /** A direct action as it is sent, an order once the device carried it out. */
   | { kind: "command"; action: string; params: CommandRequest["params"] }
   /** An operator sends the device driving, live or by an order. */
-  | { kind: "movement"; actor: string }
+  | { kind: "movement"; actor: string; isAgent?: boolean }
   /** An order the device could not carry out, with its label and the reason the device gave. */
   | { kind: "failure"; label: string; reason: string }
 );
@@ -88,9 +88,14 @@ export interface Controller {
   active: boolean;
   userName: string;
   role: Role;
+  /** An AI agent with an API key. Devices show it as a discreet pin, not as a takeover. */
+  isAgent?: boolean;
 }
 
-type CommandingUser = Pick<SessionUser, "username" | "displayName" | "role">;
+type CommandingUser = Pick<SessionUser, "username" | "displayName" | "role" | "apiKeyId">;
+
+/** Agents drive with API keys, a person always signs in. */
+export const isAgent = (user: Pick<SessionUser, "apiKeyId">): boolean => user.apiKeyId !== undefined;
 
 interface HeldControl {
   controller: Controller;
@@ -240,7 +245,7 @@ export class FleetService {
    * The first watcher turns the camera on. On an H.264 stream every later one repeats the request,
    * which makes the device send a key picture. Throws HttpError when the device cannot stream.
    */
-  watchVideo(deviceId: string, watcherId: string, actor: string, actorName = actor): void {
+  watchVideo(deviceId: string, watcherId: string, actor: string, actorName = actor, isAgentWatching = false): void {
     const live = this.live.get(deviceId);
     if (!this.getDevice(deviceId)) throw new HttpError(404, "not_found", `Unknown device "${deviceId}"`);
     if (!live) throw new HttpError(409, "device_offline", `Device "${deviceId}" is offline`);
@@ -248,11 +253,15 @@ export class FleetService {
 
     const set = this.watchers.get(deviceId) ?? new Set<string>();
     const wasIdle = set.size === 0;
+    const isNewWatcher = !set.has(watcherId);
     set.add(watcherId);
     this.watchers.set(deviceId, set);
     log("video.watch", { actor, deviceId });
     if (wasIdle || this.isH264(deviceId)) live.connection.setVideo(true, this.videoFps(deviceId));
-    if (wasIdle) this.reportActivity({ kind: "observation", deviceId, actor: actorName });
+    // An agent opening a camera is signalled every time, even when a person already watches.
+    if (wasIdle || (isAgentWatching && isNewWatcher)) {
+      this.reportActivity({ kind: "observation", deviceId, actor: actorName, ...(isAgentWatching && { isAgent: true }) });
+    }
   }
 
   /** The last watcher leaving turns the camera off. */
@@ -374,7 +383,7 @@ export class FleetService {
   }
 
   /** Validates, records and sends a command. Throws HttpError with a code the API maps to a status. */
-  submit(deviceId: string, request: CommandRequest, user: CommandingUser, requestId?: string): CommandRecord {
+  submit(deviceId: string, request: CommandRequest, user: CommandingUser, requestId?: string, takesControl = true): CommandRecord {
     const device = this.toDevice(deviceId);
     const capabilities = this.capabilities(deviceId);
     const live = this.live.get(deviceId);
@@ -389,11 +398,12 @@ export class FleetService {
     const record: CommandRecord = {
       id: randomUUID(), deviceId, action: request.action, params: request.params, status: "accepted", createdAt: now, updatedAt: now,
     };
-    this.takeControl(deviceId, user); // before the command, so the device knows who it comes from
+    // Housekeeping of the server itself, such as the position of the station, is nobody taking over.
+    if (takesControl) this.takeControl(deviceId, user); // before the command, so the device knows who it comes from
     const sent = live.connection.sendCommand({ commandId: record.id, action: request.action, params: request.params, direct: isDirect });
     if (!sent) throw new HttpError(409, "device_offline", `Device "${deviceId}" is not reachable`);
 
-    if (isMovement(request)) this.reportActivity({ kind: "movement", deviceId, actor: user.displayName });
+    if (takesControl && isMovement(request)) this.reportActivity({ kind: "movement", deviceId, actor: user.displayName, ...(isAgent(user) && { isAgent: true }) });
 
     // Direct actions are applied but never recorded, see ADR 0001.
     if (isDirect) {
@@ -435,7 +445,10 @@ export class FleetService {
 
   /** Marks the user as in control of the device, until no command arrives for a while. */
   takeControl(deviceId: string, user: CommandingUser): void {
-    const controller: Controller = { active: true, userName: user.displayName.slice(0, MAX_CONTROLLER_NAME), role: user.role };
+    const controller: Controller = {
+      active: true, userName: user.displayName.slice(0, MAX_CONTROLLER_NAME), role: user.role,
+      ...(isAgent(user) && { isAgent: true }),
+    };
     const held = this.controllers.get(deviceId);
     clearTimeout(held?.idleTimer);
     const isSameController = held?.controller.userName === controller.userName && held.controller.role === controller.role;
@@ -447,7 +460,7 @@ export class FleetService {
     log("control.taken", { actor: user.username, deviceId });
     this.live.get(deviceId)?.connection.setController(controller);
     this.publishStatus(deviceId);
-    this.reportActivity({ kind: "override", deviceId, actor: controller.userName, role: controller.role });
+    this.reportActivity({ kind: "override", deviceId, actor: controller.userName, role: controller.role, ...(isAgent(user) && { isAgent: true }) });
   }
 
   private startIdleTimer(deviceId: string): NodeJS.Timeout {
@@ -528,7 +541,7 @@ export class FleetService {
 
   private controllerSummary(deviceId: string): Device["controller"] {
     const held = this.controllers.get(deviceId);
-    return held && { username: held.username, displayName: held.controller.userName };
+    return held && { username: held.username, displayName: held.controller.userName, ...(held.controller.isAgent && { isAgent: true }) };
   }
 
   private recordConnection(deviceId: string, isConnected: boolean): void {

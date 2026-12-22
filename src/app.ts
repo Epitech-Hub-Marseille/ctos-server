@@ -31,6 +31,10 @@ import type { DeviceRegistry } from "./fleet/registry.js";
 import type { AnnouncementService } from "./announce/announcementService.js";
 import { VOLUME_CHANNELS } from "./announce/deviceVolumes.js";
 import type { PeopleService } from "./people/peopleService.js";
+import type { MaintenanceCodes } from "./people/maintenanceCodes.js";
+import type { SmartCampusService } from "./smartcampus/smartCampusService.js";
+import { CAMPUS_EMERGENCY_KINDS, type CampusBuildingTie } from "@ctos/contract";
+import type { EmergencyService } from "./emergency/emergencyService.js";
 import type { ProfileRequests } from "./people/profileRequests.js";
 import type { PhoneService } from "./phone/phoneService.js";
 import { log } from "./log.js";
@@ -57,6 +61,11 @@ export interface AppDependencies {
   infrastructure: InfrastructureService;
   clearance: ClearanceService;
   profileRequests: ProfileRequests;
+  maintenance: MaintenanceCodes;
+  /** The AI network shutdown and the central lockdown (decision 0028). */
+  emergency: EmergencyService;
+  /** The campus (SmartCampus) ctOS is linked to, decision 0030. */
+  smartCampus: SmartCampusService;
   announcements: AnnouncementService;
   phones: PhoneService;
   local: LocalAccounts | null;
@@ -244,6 +253,36 @@ export function createApp(deps: AppDependencies) {
     }
   };
 
+  /**
+   * The emergencies cut access before any route is reached (decision 0028). Under lockdown only a signed in
+   * admin gets through, and anybody may ask what the state is or sign in. While the AI network is isolated
+   * every API key and every route made for AIs is closed.
+   */
+  const emergencyGate: RequestHandler = async (req, _res, next) => {
+    try {
+      const path = req.originalUrl.split("?")[0];
+      // What a robot needs to reach the server and learn that there is a lockdown stays open: robots are not people.
+      const isOpen = path === "/api/v1/emergency" || path.startsWith("/api/v1/auth/") || path === "/api/v1/server-key"
+        || path === "/api/v1/enroll" || path.startsWith("/api/v1/enroll/");
+      if (deps.emergency.isLockdown() && !isOpen) {
+        const header = req.headers.authorization ?? "";
+        const verified = header.startsWith("Bearer ") && !header.startsWith(`Bearer ${API_KEY_PREFIX}`)
+          ? await deps.sessions.verify(header.slice(7)) : null;
+        if (verified?.role !== "admin") throw new HttpError(503, "lockdown", "LOCKDOWN. Activity interrupted.");
+      } else if (deps.emergency.isAiShutdown() && (path.startsWith("/api/ai/") || (req.headers.authorization ?? "").startsWith(`Bearer ${API_KEY_PREFIX}`))) {
+        throw new HttpError(503, "ai_isolated", "EMERGENCY. AI network isolation. Contact administration for further notice.");
+      }
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+  /** A person who is not an admin cannot start a session during lockdown. */
+  const requireSignInAllowed = (user: SessionUser): void => {
+    if (deps.emergency.isLockdown() && user.role !== "admin") throw new HttpError(503, "lockdown", "LOCKDOWN. Only administrators can sign in.");
+  };
+  app.use(["/api/v1", "/api/ai"], emergencyGate);
+
   const api = express.Router();
   app.use("/api/v1", api);
   app.use("/api/ai", aiRoutes({
@@ -281,6 +320,7 @@ export function createApp(deps: AppDependencies) {
     }
     try {
       const sessionUser = await check();
+      requireSignInAllowed(sessionUser);
       failures.clear(username);
       log("login.success", { provider, username, role: sessionUser.role, address: req.ip });
       res.json(await deps.sessions.issue(sessionUser));
@@ -320,6 +360,7 @@ export function createApp(deps: AppDependencies) {
         typeof req.query.code === "string" ? req.query.code : undefined,
         typeof req.query.state === "string" ? req.query.state : undefined,
       );
+      requireSignInAllowed(sessionUser);
       log("login.success", { provider: "entra", username: sessionUser.username, role: sessionUser.role, address: req.ip });
       loginUrl.searchParams.set("ticket", tickets.create(await deps.sessions.issue(sessionUser)));
     } catch (error) {
@@ -449,6 +490,20 @@ export function createApp(deps: AppDependencies) {
     res.sendStatus(204);
   }));
 
+  // The chime that opens each kind of announcement: ordinary, important and emergency.
+  api.get("/announcements/chimes", guard("operator", "devices:announce"), (_req, res) => void res.json(deps.announcements.chimes()));
+  api.put("/announcements/chimes", guard("admin"), asyncHandler(async (req, res) => {
+    const id = z.string().min(1).max(40);
+    const changes = z.object({ normal: id, critical: id, notice: id, emergency: id }).partial().parse(req.body);
+    await deps.announcements.setChimes(changes, user(res).username);
+    res.sendStatus(204);
+  }));
+  api.post("/announcements/chimes/preview", guard("operator", "devices:announce"), (req, res) => {
+    const { id } = z.object({ id: z.string().min(1).max(40) }).parse(req.body);
+    const pcm = deps.announcements.previewChime(id);
+    res.json({ pcm: pcm ? pcm.toString("base64") : "", sampleRate: 16_000 });
+  });
+
   api.post("/speech/preview", guard("operator", "devices:announce"), async (req, res) => {
     const { text, voice } = typedSpeechRequest.parse(req.body);
     const speech = await deps.announcements.preview(text, voice);
@@ -489,6 +544,116 @@ export function createApp(deps: AppDependencies) {
   api.use(organisationRoutes({ org: deps.org, infrastructure: deps.infrastructure, clearance: deps.clearance, guard }));
 
   // A person's own profile. Any signed-in user, only ever about the address of their session.
+  /** The code an operator types on a robot to open its preferences. Shown to its owner only, and never logged. */
+  // The Security Execution Key of an admin, for the emergency windows. Never cached.
+  api.get("/me/security-key", guard("admin"), asyncHandler(async (_req, res) => {
+    res.set("Cache-Control", "no-store").json(await deps.emergency.keyOf(user(res)));
+  }));
+  api.post("/me/security-key/renew", guard("admin"), asyncHandler(async (_req, res) => {
+    res.set("Cache-Control", "no-store").json(await deps.emergency.renew(user(res)));
+  }));
+
+  // What the state is is no secret: the login page of a locked down server has to say so.
+  api.get("/emergency", (_req, res) => void res.set("Cache-Control", "no-store").json(deps.emergency.state()));
+  const emergencyKind = z.object({ kind: z.enum(["ai-shutdown", "lockdown"]) });
+  /** The window of an emergency was opened (or is still open): every robot is warned, once in a while. */
+  api.post("/emergency/arm", guard("admin"), (req, res) => {
+    deps.emergency.arm(user(res), emergencyKind.parse(req.body).kind);
+    res.sendStatus(204);
+  });
+  api.post("/emergency/disarm", guard("admin"), (req, res) => {
+    deps.emergency.disarm(user(res), emergencyKind.parse(req.body).kind);
+    res.sendStatus(204);
+  });
+  api.post("/emergency/start", guard("admin"), asyncHandler(async (req, res) => {
+    const body = emergencyKind.extend({ key: z.string().max(32) }).parse(req.body);
+    res.set("Cache-Control", "no-store").json(await deps.emergency.start(user(res), body.kind, body.key));
+  }));
+  api.post("/emergency/lift", guard("admin"), asyncHandler(async (req, res) => {
+    const body = z.object({ key: z.string().max(32) }).parse(req.body);
+    res.set("Cache-Control", "no-store").json(await deps.emergency.lift(user(res), body.key));
+  }));
+
+
+  // The campus (decision 0030): read by operators, changed by them where it is a screen or a status, and by admins where it is
+  // a restart, a mode or an emergency. Emergencies also need the Security Execution Key of the admin.
+  const campusDeviceId = z.string().min(1).max(80);
+  const campusStroke = z.object({
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#ffffff"),
+    width: z.number().min(1).max(16).default(4),
+    points: z.array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])).min(1).max(400),
+  });
+  api.get("/campus", guard("operator"), (_req, res) => void res.set("Cache-Control", "no-store").json(deps.smartCampus.snapshot()));
+  // Linking ctOS to a campus from the console. The token is taken here and never sent back, only the address is.
+  api.put("/campus/link", guard("admin"), asyncHandler(async (req, res) => {
+    const body = z.object({ url: z.string().trim().min(1).max(300), token: z.string().trim().min(10).max(200) }).strict().parse(req.body);
+    await deps.smartCampus.connect(body.url, body.token);
+    res.json(deps.smartCampus.snapshot());
+  }));
+  api.delete("/campus/link", guard("admin"), asyncHandler(async (_req, res) => {
+    await deps.smartCampus.disconnect();
+    res.json(deps.smartCampus.snapshot());
+  }));
+  api.post("/campus/refresh", guard("operator"), asyncHandler(async (_req, res) => {
+    await deps.smartCampus.refresh();
+    res.json(deps.smartCampus.snapshot());
+  }));
+  api.put("/campus/buildings/:id/tie", guard("admin"), asyncHandler(async (req, res) => {
+    const tie: CampusBuildingTie = z.object({ siteId: z.string().min(1).max(64).optional(), departmentIds: z.array(z.string().min(1).max(64)).max(30).default([]) }).parse(req.body);
+    await deps.smartCampus.tie(String(req.params.id), tie);
+    res.json(deps.smartCampus.snapshot());
+  }));
+  api.post("/campus/devices/:id/restart", guard("admin"), asyncHandler(async (req, res) => {
+    const body = z.object({ mode: z.enum(["app", "system"]).default("app") }).parse(req.body ?? {});
+    await deps.smartCampus.restart(campusDeviceId.parse(req.params.id), body, user(res).displayName);
+    res.sendStatus(202);
+  }));
+  api.put("/campus/devices/:id/room-status", guard("operator"), asyncHandler(async (req, res) => {
+    const body = z.object({ status: z.string().trim().min(1).max(40) }).parse(req.body);
+    await deps.smartCampus.setRoomStatus(campusDeviceId.parse(req.params.id), body.status, user(res).displayName);
+    res.json(deps.smartCampus.snapshot());
+  }));
+  api.put("/campus/devices/:id/door-mode", guard("admin"), asyncHandler(async (req, res) => {
+    const body = z.object({ mode: z.enum(["display", "access"]) }).parse(req.body);
+    await deps.smartCampus.setDoorMode(campusDeviceId.parse(req.params.id), body.mode, user(res).displayName);
+    res.json(deps.smartCampus.snapshot());
+  }));
+  api.put("/campus/devices/:id/screen", guard("operator"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      tab: z.string().trim().min(1).max(40),
+      kind: z.enum(["canvas", "text", "emergency"]).default("canvas"),
+      title: z.string().trim().max(60).optional(),
+      lines: z.array(z.string().trim().max(120)).max(12).default([]),
+      expiresInSeconds: z.number().int().min(5).max(86_400).optional(),
+    }).parse(req.body);
+    res.status(201).json(await deps.smartCampus.openScreen(campusDeviceId.parse(req.params.id), body, user(res).displayName));
+  }));
+  api.post("/campus/devices/:id/screen/draw", guard("operator"), asyncHandler(async (req, res) => {
+    const body = z.object({ screenId: z.string().min(1).max(64), strokes: z.array(campusStroke).min(1).max(40), clear: z.boolean().default(false) }).parse(req.body);
+    await deps.smartCampus.draw(campusDeviceId.parse(req.params.id), body.screenId, body);
+    res.sendStatus(202);
+  }));
+  api.delete("/campus/devices/:id/screen", guard("operator"), asyncHandler(async (req, res) => {
+    await deps.smartCampus.closeScreen(campusDeviceId.parse(req.params.id), user(res).displayName);
+    res.sendStatus(204);
+  }));
+  api.post("/campus/emergencies", guard("admin"), asyncHandler(async (req, res) => {
+    const body = z.object({ kind: z.enum(CAMPUS_EMERGENCY_KINDS), key: z.string().max(32), instructions: z.string().trim().min(1).max(400).optional(), testMode: z.boolean().default(false) }).parse(req.body);
+    await deps.smartCampus.startEmergency(user(res), body.kind, body.key, { instructions: body.instructions, testMode: body.testMode });
+    res.set("Cache-Control", "no-store").status(201).json(deps.smartCampus.snapshot());
+  }));
+  api.post("/campus/emergencies/:id/lift", guard("admin"), asyncHandler(async (req, res) => {
+    const body = z.object({ key: z.string().max(32), message: z.string().trim().min(1).max(400).optional() }).parse(req.body);
+    await deps.smartCampus.liftEmergency(user(res), String(req.params.id), body.key, body.message);
+    res.set("Cache-Control", "no-store").json(deps.smartCampus.snapshot());
+  }));
+
+  api.get("/me/maintenance-code", guard("operator"), asyncHandler(async (_req, res) => {
+    res.set("Cache-Control", "no-store").json(await deps.maintenance.codeOf(user(res)));
+  }));
+  api.post("/me/maintenance-code/renew", guard("operator"), asyncHandler(async (_req, res) => {
+    res.set("Cache-Control", "no-store").json(await deps.maintenance.renew(user(res)));
+  }));
   api.get("/me/profile", guard("viewer"), (_req, res) => void res.json(deps.profileRequests.mine(user(res))));
   api.delete("/me/profile/face", guard("viewer"), asyncHandler(async (_req, res) => {
     await deps.profileRequests.removeOwnFace(user(res));

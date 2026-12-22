@@ -31,6 +31,13 @@ export class MessageService {
     return message;
   }
 
+  /** A robot asks for the AI (the wake-up button). It is not a person: no sender is kept, so it cannot give orders. */
+  fromDevice(aiId: string, deviceId: string, deviceName: string, text: string): AssistantMessage {
+    const message = this.add(aiId, { direction: "to_assistant", username: `device:${deviceId}`, displayName: deviceName, role: "viewer", text });
+    for (const wake of [...(this.waiting.get(aiId) ?? [])]) wake();
+    return message;
+  }
+
   /** An AI only answers people who wrote to it, so it cannot start writing to the whole campus. */
   fromAssistant(aiId: string, username: string, text: string): AssistantMessage {
     const written = this.thread(aiId).find((entry) => entry.sender?.username === username);

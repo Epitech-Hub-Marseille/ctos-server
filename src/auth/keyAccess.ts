@@ -3,7 +3,7 @@ import { HttpError } from "./errors.js";
 
 /** Who a key acts as. No email, so the ctZNOS clearance filters only open what is granted to its role or to the key itself. */
 export function keyPrincipal(key: ApiKey): SessionUser {
-  const canCommand = key.scopes.some((scope) => scope === "devices:command" || scope === "sounds:play" || scope === "devices:announce" || scope === "devices:screen");
+  const canCommand = key.scopes.some((scope) => scope === "devices:command" || scope === "sounds:play" || scope === "devices:announce" || scope === "devices:screen" || scope === "campus:screens");
   return { username: `api-key:${key.name}`, displayName: `API key ${key.name}`, role: canCommand ? "operator" : "viewer", provider: "local", apiKeyId: key.id };
 }
 

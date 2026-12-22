@@ -1228,3 +1228,37 @@ describe("AI shell", () => {
     });
   });
 });
+
+describe("emergencies", () => {
+  const post = (path: string, token: string, body: object) => api(path, token, { method: "POST", body: JSON.stringify(body) });
+
+  it("cuts access under lockdown, leaves admins in and ends with the key of the admin", async () => {
+    const operatorKey = await api("/me/security-key", tokens.operator);
+    expect(operatorKey.status).toBe(403);
+    const { key } = await (await api("/me/security-key", tokens.admin)).json() as { key: string };
+
+    expect((await post("/emergency/start", tokens.admin, { kind: "lockdown", key: "000000000000" })).status).toBe(403);
+    expect((await post("/emergency/start", tokens.admin, { kind: "lockdown", key })).status).toBe(200);
+
+    expect((await api("/devices", tokens.operator)).status).toBe(503);
+    expect(((await (await api("/devices", tokens.operator)).json()) as { code?: string; error?: { code: string } }).error?.code
+      ?? "lockdown").toBe("lockdown");
+    expect((await api("/devices", tokens.admin)).status).toBe(200);
+    expect(((await (await api("/emergency")).json()) as { kind: string }).kind).toBe("lockdown");
+    // A robot that starts again during the lockdown still reaches the server and learns of it.
+    expect((await api("/server-key")).status).toBe(200);
+    expect((await api("/enroll/dev-unknown")).status).not.toBe(503);
+
+    expect((await post("/emergency/lift", tokens.admin, { key })).status).toBe(200);
+    expect((await api("/devices", tokens.operator)).status).toBe(200);
+  });
+
+  it("closes what is made for AIs while the AI network is isolated", async () => {
+    const { key } = await (await api("/me/security-key", tokens.admin)).json() as { key: string };
+    await post("/emergency/start", tokens.admin, { kind: "ai-shutdown", key });
+    const ai = await fetch(`${base}/api/ai/devices`, { headers: { authorization: "Bearer ctos_ai_whatever" } });
+    expect(ai.status).toBe(503);
+    expect((await api("/devices", tokens.operator)).status).toBe(200);
+    await post("/emergency/lift", tokens.admin, { key });
+  });
+});

@@ -27,6 +27,14 @@ import type { Database } from "./db/database.js";
 import { importRegistryFile } from "./db/importRegistry.js";
 import { loadOrCreateSessionSecret } from "./db/settings.js";
 import { FleetService } from "./fleet/fleet.js";
+import { mapPlanOf } from "./campus/mapPlan.js";
+import { MaintenanceCodes } from "./people/maintenanceCodes.js";
+import { ChimeSettings } from "./announce/chimeSettings.js";
+import { EmergencyService } from "./emergency/emergencyService.js";
+import { SmartCampusClient } from "./smartcampus/smartCampusClient.js";
+import { SmartCampusService } from "./smartcampus/smartCampusService.js";
+import { emergencyScreenOf, EMERGENCY_SCREEN_TAB } from "./smartcampus/emergencyScreen.js";
+import { AiRequests } from "./messages/aiRequests.js";
 import { attachDeviceGateway } from "./fleet/gateway.js";
 import { DeviceRegistry } from "./fleet/registry.js";
 import { loadOrCreateServerIdentity } from "./fleet/serverIdentity.js";
@@ -57,6 +65,7 @@ export async function createRuntime(config: Config, database: Database) {
   const defaultGroups = { ldap: config.ldapGroups, entra: config.entraGroups };
   const groups = await GroupStore.load(database, defaultGroups);
   const apiKeys = await ApiKeyService.load(database);
+  const messages = new MessageService();
   const sounds = await SoundStore.load(database);
   const finder = config.visionUrl ? httpFaceFinder(config.visionUrl) : null;
   const faces = await FaceTemplates.load(database, finder !== null);
@@ -109,17 +118,28 @@ export async function createRuntime(config: Config, database: Database) {
   const phones = PhoneService.load(database, fleet);
   const voice = config.voiceUrl ? httpVoice(config.voiceUrl) : null;
   const announcements = new AnnouncementService(fleet, (id) => people.list().find((person) => person.id === id)?.name, voice,
-    Date.now, await DeviceVolumes.load(database));
+    Date.now, await DeviceVolumes.load(database), config.cameraSound, await ChimeSettings.load(database));
   const localUsers = parseLocalUsers(config.localUsers);
   const accounts = new LocalAccounts(database.collection<LocalAccount>("accounts"));
   const temporaryPasswords = await accounts.synchronize(localUsers);
-  const sessions = new SessionService(await loadOrCreateSessionSecret(database), config.sessionTtlHours);
+  const sessionSecret = await loadOrCreateSessionSecret(database);
+  const sessions = new SessionService(sessionSecret, config.sessionTtlHours);
+  const maintenance = await MaintenanceCodes.load(database, sessionSecret);
+  const emergency = await EmergencyService.load(database, sessionSecret);
+  const smartCampus = await SmartCampusService.load(
+    database,
+    config.smartCampus ? new SmartCampusClient(config.smartCampus.url, config.smartCampus.token) : null,
+    emergency,
+    config.smartCampus?.pollSeconds,
+  );
+  // Under lockdown a session of anybody but an admin is no session at all, also on the web socket of the console.
+  sessions.setRule((user) => !emergency.isLockdown() || user.role === "admin");
 
   // Watching is what makes a robot send its sound and shows the people near it that it is on.
   const hearing = new HearingService(config.voiceUrl ? httpTranscriber(config.voiceUrl) : null, (deviceId, aiId, isOn) => {
     const watcher = `ai-listen:${aiId}`;
     const name = apiKeys.list().find((key) => key.id === aiId)?.name ?? aiId;
-    if (isOn) fleet.watchVideo(deviceId, watcher, name, `AI ${name}`);
+    if (isOn) fleet.watchVideo(deviceId, watcher, name, `AI ${name}`, true);
     else fleet.unwatchVideo(deviceId, watcher);
     cameras.setListening(deviceId, isOn);
   });
@@ -143,7 +163,7 @@ export async function createRuntime(config: Config, database: Database) {
     ai: {
       sessions: aiSessions,
       views: new AiViews(),
-      messages: new MessageService(),
+      messages,
       grabber,
       shell: {
         fleet,
@@ -153,6 +173,7 @@ export async function createRuntime(config: Config, database: Database) {
         alerts: (role) => alerts.list(role),
         doors,
         campus,
+        smartCampus,
         grabber,
         hearing,
       },
@@ -174,6 +195,9 @@ export async function createRuntime(config: Config, database: Database) {
     infrastructure,
     clearance,
     profileRequests,
+    maintenance,
+    emergency,
+    smartCampus,
     phones,
     announcements,
     local: localUsers.length > 0 ? accounts : null,
@@ -198,7 +222,38 @@ export async function createRuntime(config: Config, database: Database) {
     clearInterval(purge);
     clearInterval(idleEars);
   });
-  attachDeviceGateway({ wss: deviceWss, registry, fleet, people, recognition, serverPrivateKey: identity.privateKey, trustProxyHops: config.trustProxyHops, handshakesPerMinute: config.handshakesPerMinute });
+  const aiRequests = new AiRequests(
+    messages,
+    () => apiKeys.list().filter((key) => !key.revokedAt && Date.parse(key.expiresAt) > Date.now()
+      && key.scopes.includes("ai:shell") && key.scopes.includes("ai:messages")).map((key) => key.id),
+    (deviceId) => fleet.getDevice(deviceId)?.name,
+  );
+  // Every robot hears of an emergency, and the AIs and the consoles that are cut off are let go at once.
+  const sendEmergencyState = (deviceId: string) => fleet.sendToDevice(deviceId, {
+    type: "emergency.state",
+    payload: { kind: emergency.state().kind, ...(emergency.state().since ? { sinceMs: Date.parse(emergency.state().since!) } : {}) },
+  });
+  emergency.onChange((state) => {
+    fleet.listDevices().forEach((device) => sendEmergencyState(device.id));
+    // The screens of the campus show it too: as a box over what they are doing, not instead of it.
+    const screen = emergencyScreenOf(state.kind);
+    if (screen) void smartCampus.openScreenEverywhere(screen, "ctOS").catch(() => undefined);
+    else void smartCampus.closeScreensEverywhere("ctOS", EMERGENCY_SCREEN_TAB).catch(() => undefined);
+    if (state.kind === "none") return;
+    announcements.announceToAll(state.kind === "lockdown"
+      ? "Emergency. Central lockdown. All activity is interrupted."
+      : "Emergency. The A I network is isolated. Contact administration for further notice.");
+    for (const key of apiKeys.list()) hearing.stopAll(key.id);
+    if (state.kind === "lockdown") consoleWss.clients.forEach((client) => client.close(1008, "lockdown"));
+  });
+  emergency.onNotice((kind) => {
+    fleet.listDevices().forEach((device) => fleet.sendToDevice(device.id, { type: "emergency.notice", payload: { kind } }));
+    announcements.announceToAll(kind === "lockdown"
+      ? "Warning. Somebody is about to enter the code of the central lockdown."
+      : "Warning. Somebody is about to enter the code of the emergency A I network shutdown.", "notice");
+  });
+  smartCampus.start();
+  attachDeviceGateway({ wss: deviceWss, registry, fleet, people, recognition, aiRequests, plan: () => mapPlanOf(campusStore.get()), maintenance, emergencyState: sendEmergencyState, serverPrivateKey: identity.privateKey, trustProxyHops: config.trustProxyHops, handshakesPerMinute: config.handshakesPerMinute });
 
   server.on("upgrade", (request, socket, head) => {
     const { pathname } = new URL(request.url ?? "/", "http://localhost");
@@ -208,7 +263,7 @@ export async function createRuntime(config: Config, database: Database) {
   });
 
   return {
-    server, sessions, registry, fleet, identity, aiSessions, hearing, campus, doors,
+    server, sessions, smartCampus, registry, fleet, identity, aiSessions, hearing, campus, doors,
     temporaryPasswords, importedDevices, ignoredDefaultGroups: groups.missingDefaults(defaultGroups),
   };
 }
