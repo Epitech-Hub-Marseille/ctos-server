@@ -86,7 +86,7 @@ export class Navigator {
   sendDock(deviceId: string): void {
     const dock = this.store.get().dock;
     if (!dock || !this.accepts(deviceId, SET_DOCK_POSE)) return;
-    this.send(deviceId, { action: SET_DOCK_POSE, params: { level: dock.levelId, x: dock.x, y: dock.y, headingDeg: dock.headingDeg } }, systemUser());
+    this.send(deviceId, { action: SET_DOCK_POSE, params: { level: dock.levelId, x: dock.x, y: dock.y, headingDeg: dock.headingDeg } }, systemUser(), false, false);
   }
 
   /** The robot says it stands at a place or a position. Throws HttpError. */
@@ -315,9 +315,9 @@ export class Navigator {
     if (!this.accepts(deviceId, action)) throw new HttpError(409, "invalid_command", "This device cannot navigate on a map");
   }
 
-  private send(deviceId: string, request: CommandRequest, user: Requester, isQuiet = false): void {
+  private send(deviceId: string, request: CommandRequest, user: Requester, isQuiet = false, takesControl = true): void {
     try {
-      this.fleet.submit(deviceId, request, user);
+      this.fleet.submit(deviceId, request, user, undefined, takesControl);
     } catch (error) {
       if (!isQuiet) throw error;
     }

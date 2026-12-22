@@ -2,10 +2,11 @@ import type { Collection, Database } from "../db/database.js";
 
 /**
  * The kinds of sound with a volume of their own, in percent of the normal level. Critical
- * announcements have a floor, so that nobody can turn down what has to be heard.
+ * announcements have a floor, so that they stay audible, and a lower ceiling than the others, because a
+ * loud one locked up the audio of a Buddy.
  */
 export const VOLUME_CHANNELS = {
-  critical: { min: 200, max: 300 },
+  critical: { min: 80, max: 170 },
   normal: { min: 10, max: 300 },
   monika: { min: 10, max: 300 },
   soundboard: { min: 10, max: 300 },
@@ -14,9 +15,10 @@ export const VOLUME_CHANNELS = {
 export type VolumeChannel = keyof typeof VOLUME_CHANNELS;
 export type Volumes = Record<VolumeChannel, number>;
 
-const DEFAULTS: Volumes = { critical: 200, normal: 100, monika: 100, soundboard: 100 };
+const DEFAULTS: Volumes = { critical: 170, normal: 100, monika: 100, soundboard: 100 };
 
-type Stored = Volumes & { deviceId: string };
+/** Only what was changed: the rest follows the defaults. */
+type Stored = Partial<Volumes> & { deviceId: string };
 
 /**
  * The volumes of each device. Kept here and not on the robot: announcements all reach a device the same
@@ -25,7 +27,7 @@ type Stored = Volumes & { deviceId: string };
 export class DeviceVolumes {
   private constructor(
     private readonly collection: Collection<Stored> | null,
-    private readonly byDevice: Map<string, Volumes>,
+    private readonly byDevice: Map<string, Partial<Volumes>>,
   ) {}
 
   /** Without a database, for tests: nothing outlives the process. */
@@ -40,11 +42,17 @@ export class DeviceVolumes {
   }
 
   get(deviceId: string): Volumes {
-    return { ...DEFAULTS, ...this.byDevice.get(deviceId) };
+    const volumes = { ...DEFAULTS, ...this.byDevice.get(deviceId) };
+    // A value saved under earlier ranges must not get past the current ones.
+    for (const channel of Object.keys(VOLUME_CHANNELS) as VolumeChannel[]) {
+      const { min, max } = VOLUME_CHANNELS[channel];
+      volumes[channel] = Math.min(max, Math.max(min, volumes[channel]));
+    }
+    return volumes;
   }
 
   async set(deviceId: string, changes: Partial<Volumes>): Promise<void> {
-    const volumes = { ...this.get(deviceId), ...changes };
+    const volumes = { ...this.byDevice.get(deviceId), ...changes };
     await this.collection?.put(deviceId, { deviceId, ...volumes });
     this.byDevice.set(deviceId, volumes);
   }

@@ -1,7 +1,9 @@
 import type { Role } from "@ctos/contract";
 import { describe, expect, it } from "vitest";
 import type { DeviceActivity, DeviceFrame, FleetService } from "../fleet/fleet.js";
+import { ChimeSettings } from "./chimeSettings.js";
 import { AnnouncementService } from "./announcementService.js";
+import { DeviceVolumes } from "./deviceVolumes.js";
 import { Announcer, MOVEMENT_QUIET_MS, REPEAT_QUIET_MS, SAME_PERSON_QUIET_MS } from "./announcer.js";
 import { atVolume, onAir } from "./radio.js";
 import { sentences, spoken, typed } from "./sentences.js";
@@ -121,11 +123,14 @@ describe("AnnouncementService", () => {
       takeControl: () => undefined,
       sendAnnouncement: (_id: string, sound: DeviceFrame["type"] | string) => sent.push(sound),
     } as unknown as FleetService;
+    // These tests are about what is said and how loud, so the sound of ctOS opens them as it always did.
+    const chimes = ChimeSettings.inMemory();
+    void chimes.set({ normal: "ctos", critical: "ctos", notice: "ctos", emergency: "ctos" });
     const announcements = new AnnouncementService(fleet, () => undefined, async (sentence, speaker) => {
       said.push(sentence);
       speakers.push(speaker);
       return Buffer.from([0, 64]);
-    });
+    }, Date.now, DeviceVolumes.inMemory(), "blip-tone", chimes);
     return { announcements, said, speakers, sent, happen: (activity: DeviceActivity) => listener(activity) };
   }
 
@@ -134,7 +139,7 @@ describe("AnnouncementService", () => {
     happen(override);
     await announcements.settled();
     expect(said).toHaveLength(1);
-    expect(sent).toEqual([atVolume(onAir(Buffer.from([0, 64]), true), 200).toString("base64")]);
+    expect(sent).toEqual([atVolume(onAir(Buffer.from([0, 64]), true), 170).toString("base64")]);
   });
   it("says_typed_text_in_the_announcer_voice", async () => {
     const { announcements, said } = service();
@@ -159,14 +164,19 @@ describe("AnnouncementService", () => {
   });
   it("plays_each_kind_of_sound_at_the_volume_of_its_channel", async () => {
     const { announcements, sent, happen } = service();
-    await announcements.setVolumes("dev-1", { critical: 250, normal: 80, monika: 50 }, "ada");
+    await announcements.setVolumes("dev-1", { critical: 120, normal: 80, monika: 50 }, "ada");
     happen(override);
     announcements.speak("dev-1", "Please stand back.", { ...user, role: "operator" });
     announcements.speak("dev-1", "Salut.", { ...user, role: "operator" }, "monika");
     await announcements.settled();
     const speech = Buffer.from([0, 64]);
-    const expected = [[onAir(speech, true), 250], [onAir(speech, false), 80], [onAir(speech, false), 50]] as const;
+    const expected = [[onAir(speech, true), 120], [onAir(speech, false), 80], [onAir(speech, false), 50]] as const;
     expect(sent).toEqual(expected.map(([sound, percent]) => atVolume(sound, percent).toString("base64")));
+  });
+  it("keeps_a_volume_saved_under_earlier_ranges_within_the_current_ones", async () => {
+    const volumes = DeviceVolumes.inMemory();
+    await volumes.set("dev-1", { critical: 200 });
+    expect(volumes.get("dev-1").critical).toBe(170);
   });
   it("scales_soundboard_clips", async () => {
     const { announcements } = service();

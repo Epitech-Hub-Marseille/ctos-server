@@ -61,12 +61,14 @@ export function atVolume(pcm: Buffer, percent: number): Buffer {
 }
 
 /**
- * Puts a spoken sentence on air: the buzz before an important one and a click of the key before any
- * other, hiss underneath and the squelch at the end. Takes and returns 16 kHz, 16 bit, mono PCM.
+ * Puts a spoken sentence on air: the chime that was chosen (or the old buzz before an important one and a click of the key before any
+ * other), hiss underneath and the squelch at the end. Takes and returns 16 kHz, 16 bit, mono PCM.
  */
-export function onAir(speech: Buffer, isImportant: boolean): Buffer {
-  const opening = isImportant ? buzz() : faded(staticNoise(KEY_UP_MS, KEY_UP_DB, 2));
+export function onAir(speech: Buffer, isImportant: boolean, chime?: { samples: Float64Array; pauseMs: number } | "none"): Buffer {
+  const legacy = isImportant ? buzz() : faded(staticNoise(KEY_UP_MS, KEY_UP_DB, 2));
+  const opening = chime === "none" ? new Float64Array(0) : chime ? chime.samples : legacy;
   const gap = new Float64Array(samplesIn(GAP_MS));
+  const afterOpening = chime && chime !== "none" ? new Float64Array(samplesIn(chime.pauseMs)) : gap;
   const voice = atLevel(overRadio(fromPcm(speech)), VOICE_DB);
-  return toPcm(limited(withHiss(joined(opening, gap, voice, gap, squelch()))));
+  return toPcm(limited(withHiss(joined(opening, afterOpening, voice, gap, squelch()))));
 }

@@ -10,9 +10,15 @@ const ALGORITHM = "HS256";
  */
 export class SessionService {
   private readonly key: Uint8Array;
+  private allows: (user: SessionUser) => boolean = () => true;
 
   constructor(secret: string, private readonly ttlHours: number) {
     this.key = new TextEncoder().encode(secret);
+  }
+
+  /** A rule every session has to meet, for the emergencies: a session that does not is as good as none. */
+  setRule(allows: (user: SessionUser) => boolean): void {
+    this.allows = allows;
   }
 
   async issue(user: SessionUser): Promise<LoginResponse> {
@@ -33,7 +39,8 @@ export class SessionService {
       const { payload } = await jwtVerify(token, this.key, { issuer: ISSUER, algorithms: [ALGORITHM] });
       const { name, role, provider, email } = payload as Record<string, string>;
       if (!payload.sub || !name || !isRole(role) || (provider !== "local" && provider !== "ldap" && provider !== "entra")) return null;
-      return { username: payload.sub, displayName: name, role, provider, ...(email ? { email } : {}) };
+      const user: SessionUser = { username: payload.sub, displayName: name, role, provider, ...(email ? { email } : {}) };
+      return this.allows(user) ? user : null;
     } catch {
       return null;
     }

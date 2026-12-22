@@ -6,6 +6,9 @@ import {
   ServerHandshake, parseAuth, parseDeviceMessage, parseHello, type DeviceMessage, type SecureChannel,
 } from "@ctos/contract/link";
 import { log } from "../log.js";
+import type { MapPlan } from "../campus/mapPlan.js";
+import type { AiRequests } from "../messages/aiRequests.js";
+import type { MaintenanceCodes } from "../people/maintenanceCodes.js";
 import type { PeopleService } from "../people/peopleService.js";
 import type { RecognitionService } from "../recognition/recognitionService.js";
 import type { Controller, DeviceFrame, FleetService, DeviceConnection } from "./fleet.js";
@@ -30,6 +33,14 @@ interface GatewayOptions {
   fleet: FleetService;
   people: PeopleService;
   recognition: RecognitionService;
+  /** The wake-up button of a robot. */
+  aiRequests: AiRequests;
+  /** The map for the screen of a robot, read each time one connects. */
+  plan: () => MapPlan;
+  /** The codes that open the preferences of a robot. */
+  maintenance: MaintenanceCodes;
+  /** Sends the emergency of the server to a device that just connected. */
+  emergencyState: (deviceId: string) => void;
   serverPrivateKey: string;
   trustProxyHops: number;
   handshakesPerMinute: number;
@@ -39,13 +50,13 @@ interface GatewayOptions {
  * Device endpoint. Runs the signed key exchange from ADR 0002, then exchanges encrypted frames.
  * Every failure before the session is ready closes with 4401 so a probe learns nothing.
  */
-export function attachDeviceGateway({ wss, registry, fleet, people, recognition, serverPrivateKey, trustProxyHops, handshakesPerMinute }: GatewayOptions): void {
+export function attachDeviceGateway({ wss, registry, fleet, people, recognition, aiRequests, plan, maintenance, emergencyState, serverPrivateKey, trustProxyHops, handshakesPerMinute }: GatewayOptions): void {
   const limiter = new SlidingWindowLimiter(handshakesPerMinute, 60_000);
 
   wss.on("connection", (socket: WebSocket, request: IncomingMessage) => {
     const address = clientAddress(request, trustProxyHops);
     if (!limiter.allow(address)) return socket.close(CloseCode.RateLimited);
-    new DeviceSession(socket, address, registry, fleet, people, recognition, serverPrivateKey).start();
+    new DeviceSession(socket, address, registry, fleet, people, recognition, aiRequests, plan, maintenance, emergencyState, serverPrivateKey).start();
   });
 }
 
@@ -69,6 +80,10 @@ class DeviceSession implements DeviceConnection {
     private readonly fleet: FleetService,
     private readonly people: PeopleService,
     private readonly recognition: RecognitionService,
+    private readonly aiRequests: AiRequests,
+    private readonly plan: () => MapPlan,
+    private readonly maintenance: MaintenanceCodes,
+    private readonly emergencyState: (deviceId: string) => void,
     serverPrivateKey: string,
   ) {
     this.handshake = new ServerHandshake(serverPrivateKey);
@@ -146,6 +161,8 @@ class DeviceSession implements DeviceConnection {
     this.fleet.attach(this.deviceId, this);
     log("device.connected", { deviceId: this.deviceId, address: this.address });
     this.sendFrame({ type: "session.ready", payload: { serverTime: Date.now() } });
+    this.sendFrame({ type: "map.plan", payload: this.plan() });
+    this.emergencyState(this.deviceId);
     this.ping(); // so the first round trip time does not take a whole interval
   }
 
@@ -163,6 +180,16 @@ class DeviceSession implements DeviceConnection {
     else if (message.type === "video.frame") this.fleet.onVideoFrame(deviceId, message.payload);
     else if (message.type === "audio.frame") this.fleet.onAudioFrame(deviceId, message.payload);
     else if (message.type === "face.picture") this.recognition.onPicturePart(deviceId, message.payload);
+    else if (message.type === "maintenance.verify") {
+      this.maintenance.check(deviceId, message.payload.code)
+        .then((outcome) => this.sendFrame({ type: "maintenance.checked", payload: outcome }))
+        .catch((error: unknown) => log("database.error", { deviceId, cause: String(error) }));
+    }
+    else if (message.type === "ai.request") {
+      const outcome = this.aiRequests.request(deviceId, message.payload.note);
+      log("ai.requested", { deviceId, status: outcome.status });
+      this.sendFrame({ type: "ai.requested", payload: outcome });
+    }
     else if (message.type === "people.enrolment") {
       this.people.onEnrolment(deviceId, message.payload).catch((error: unknown) => log("database.error", { deviceId, cause: String(error) }));
     }

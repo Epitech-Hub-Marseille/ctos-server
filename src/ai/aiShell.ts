@@ -13,6 +13,7 @@ import type { AnnouncementService } from "../announce/announcementService.js";
 import type { CampusStore } from "../campus/campusStore.js";
 import type { Navigator } from "../campus/navigator.js";
 import { findPlace, planRoute, NoRouteError } from "../campus/routePlanner.js";
+import type { SmartCampusService } from "../smartcampus/smartCampusService.js";
 
 const RECOGNITION_ACTION = "recognition_view";
 const RESULT_WAIT_MS = 8000;
@@ -22,7 +23,7 @@ const MAX_LIST_LINES = 40;
 /** What an AI says comes out in this voice, so people can tell it from the announcements of ctOS. */
 const AI_SPEAKER = "monika";
 /** Verbs that act on a device or look and listen through it. Ordered for a person, they need that person to be an operator. */
-const OPERATOR_VERBS = new Set(["goto", "locate", "lift", "camera", "faces", "focus", "listen", "transcript", "scan", "zoom", "do", "say", "talk", "play", "silence", "stop", "hangup", "release", "log", "people", "commands", "screen"]);
+const OPERATOR_VERBS = new Set(["board", "draw", "erase", "unboard", "goto", "locate", "lift", "camera", "faces", "focus", "listen", "transcript", "scan", "zoom", "do", "say", "talk", "play", "silence", "stop", "hangup", "release", "log", "people", "commands", "screen"]);
 
 export interface ShellDependencies {
   fleet: Pick<FleetService, "listDevices" | "getDevice" | "capabilities" | "submit" | "commandsFor" | "clearImage" | "playClip" | "stopAudio" | "releaseControl" | "watchVideo" | "unwatchVideo">;
@@ -34,6 +35,8 @@ export interface ShellDependencies {
   doors: Pick<DoorService, "list" | "canOverride" | "override">;
   /** The map of the building and the robots on it (decision 0025). */
   campus: { store: Pick<CampusStore, "get">; navigator: Pick<Navigator, "poseOf" | "missionOf" | "goto" | "locate" | "confirmLift" | "cancel"> };
+  /** The campus of SmartCampus, for the screens an AI may open and draw on (decision 0030). */
+  smartCampus: Pick<SmartCampusService, "snapshot" | "openScreen" | "draw" | "closeScreen">;
   sessions: AiSessions;
   grabber: StillGrabber;
   hearing: HearingService;
@@ -90,6 +93,11 @@ const HELP = [
   "  locate <place>               say where the robot stands, a fix of its position",
   "  lift <level>                 tell the robot it is out of the lift on that level",
   "  stop                         stop at once, and end the mission",
+  "  campus                       the screens of the campus you may open: name, where, and what they show",
+  "  board <screen> <tab> [title=..] [text=..]   open a ctOS screen on a campus screen, named by the tab, to draw on",
+  "  draw <screen> x,y x,y .. [color=#rrggbb] [width=n]   a line on it, points are shares of the width and the height, 0 to 1",
+  "  erase <screen>               wipe what is drawn on it",
+  "  unboard <screen>             close the ctOS screen again",
   "  people                       list the ctZNOS profiles you may know",
   "  alerts                       list the alerts",
   "  log [n]                      the last lines of this shell",
@@ -147,6 +155,11 @@ export class AiShell {
       route: (words) => this.route(words),
       locate: (words) => this.locate(words),
       lift: (words) => this.lift(words),
+      campus: () => this.campusScreens(),
+      board: (words) => this.board(words),
+      draw: (words) => this.draw(words),
+      erase: (words) => this.erase(words),
+      unboard: (words) => this.unboard(words),
       people: () => this.people(),
       alerts: () => this.alerts(),
       log: (words) => this.logLines(words),
@@ -201,6 +214,70 @@ export class AiShell {
     this.session.ui.zoom = { deviceId: device.id, level: wanted, at: this.deps.sessions.timestamp() };
     this.deps.sessions.act(this.aiId, "zoom", "Camera zoom", `${device.name} x${wanted}`);
     return [`${device.name} zoomed to x${wanted}`];
+  }
+
+  // ---- the screens of the campus ----
+
+  private campusDevice(name: string | undefined) {
+    requireScope(this.key, "campus:screens");
+    const wanted = (name ?? "").toLowerCase();
+    const screens = this.deps.smartCampus.snapshot().devices.filter((device) => device.canShowScreens);
+    const device = screens.find((candidate) => candidate.id.toLowerCase() === wanted || candidate.name.toLowerCase() === wanted);
+    if (!device) throw new HttpError(404, "not_found", `No campus screen "${name ?? ""}", campus lists them`);
+    return device;
+  }
+
+  private campusScreens(): string[] {
+    requireScope(this.key, "campus:screens");
+    const screens = this.deps.smartCampus.snapshot().devices.filter((device) => device.canShowScreens);
+    if (screens.length === 0) return ["No campus screen is linked"];
+    return screens.slice(0, MAX_LIST_LINES).map((device) => `${device.name} (${device.id}) ${device.online ? "online" : "offline"}${device.screen ? `, shows "${device.screen.tab}"` : ""}`);
+  }
+
+  /** Opens a blank page, or a note, with the name of the tab. It closes by itself after ten minutes, so nothing is left on a wall by mistake. */
+  private async board([name, tab, ...options]: string[]): Promise<string[]> {
+    const device = this.campusDevice(name);
+    if (!tab) throw new HttpError(400, "invalid_command", "board <screen> <tab> [title=..] [text=..]");
+    const params = readParams(options);
+    const title = typeof params.title === "string" ? params.title : undefined;
+    const lines = typeof params.text === "string" ? [params.text] : [];
+    if (!device.online) throw new HttpError(409, "invalid_command", `${device.name} is offline`);
+    await this.deps.smartCampus.openScreen(device.id, { tab, kind: lines.length > 0 && !title ? "text" : "canvas", ...(title ? { title } : {}), lines, expiresInSeconds: 600 }, `AI ${this.key.name}`);
+    this.deps.sessions.act(this.aiId, "campus", "Campus screen", `${device.name}: ${tab}`);
+    return [`${device.name} shows "${tab}", draw on it with: draw ${device.id} x,y x,y`];
+  }
+
+  private async draw([name, ...rest]: string[]): Promise<string[]> {
+    const device = this.campusDevice(name);
+    const options = rest.filter((word) => word.includes("=") && !/^[\d.]+,[\d.]+$/.test(word));
+    const params = readParams(options);
+    const points = rest.filter((word) => !options.includes(word)).map((word): [number, number] => {
+      const [x, y] = word.split(",").map(Number);
+      if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) {
+        throw new HttpError(400, "invalid_command", `"${word}" is not a point, write x,y with both between 0 and 1`);
+      }
+      return [x, y];
+    });
+    if (points.length === 0) throw new HttpError(400, "invalid_command", "draw <screen> x,y x,y .. [color=#rrggbb] [width=n]");
+    if (!device.screen) throw new HttpError(409, "invalid_command", `Nothing is open on ${device.name}, board ${device.id} <tab> first`);
+    const color = typeof params.color === "string" && /^#[0-9a-fA-F]{6}$/.test(params.color) ? params.color : "#ffffff";
+    const width = typeof params.width === "number" ? Math.min(16, Math.max(1, params.width)) : 4;
+    await this.deps.smartCampus.draw(device.id, device.screen.screenId, { strokes: [{ color, width, points }] });
+    return [`Drew ${points.length} points on ${device.name}`];
+  }
+
+  private async erase([name]: string[]): Promise<string[]> {
+    const device = this.campusDevice(name);
+    if (!device.screen) throw new HttpError(409, "invalid_command", `Nothing is open on ${device.name}`);
+    // A stroke message cannot be empty, so the page is opened again under the same tab: that starts it blank.
+    await this.deps.smartCampus.openScreen(device.id, { tab: device.screen.tab, kind: "canvas", lines: [], expiresInSeconds: 600 }, `AI ${this.key.name}`);
+    return [`Wiped ${device.name}`];
+  }
+
+  private async unboard([name]: string[]): Promise<string[]> {
+    const device = this.campusDevice(name);
+    await this.deps.smartCampus.closeScreen(device.id, `AI ${this.key.name}`);
+    return [`${device.name} is back to what it showed`];
   }
 
   /** Chooses which of the open cameras the visual shell shows. */
@@ -279,7 +356,7 @@ export class AiShell {
     if (!this.session.cameras.has(device.id) && this.session.cameras.size >= MAX_CAMERAS_PER_AI) {
       throw new HttpError(400, "invalid_command", `At most ${MAX_CAMERAS_PER_AI} cameras at once, turn one off first`);
     }
-    this.deps.fleet.watchVideo(device.id, `ai:${this.aiId}`, this.key.name, `AI ${this.key.name}`);
+    this.deps.fleet.watchVideo(device.id, `ai:${this.aiId}`, this.key.name, `AI ${this.key.name}`, true);
     this.session.cameras.add(device.id);
     this.session.opened.add(device.id);
     this.deps.grabber.want(device.id);

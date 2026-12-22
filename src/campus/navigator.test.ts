@@ -15,7 +15,12 @@ class FakeFleet {
   onConnectionChange(listener: (deviceId: string, isConnected: boolean) => void) { this.connection.push(listener); }
   getDevice() { return { id: "buddy" } as never; }
   capabilities() { return { actions: ["follow_route", "set_pose", "set_dock_pose", "stop", "speak"].map((name) => ({ name })) } as never; }
-  submit(_id: string, request: CommandRequest) { this.sent.push(request); return {} as never; }
+  takesControl: boolean[] = [];
+  submit(_id: string, request: CommandRequest, _user?: unknown, _requestId?: string, takesControl = true) {
+    this.sent.push(request);
+    this.takesControl.push(takesControl);
+    return {} as never;
+  }
   telemetry(metrics: Record<string, number | string>) {
     for (const listener of this.listeners) listener({ type: "telemetry", sample: { deviceId: "buddy", at: "", batteryPercent: 80, metrics } });
   }
@@ -190,3 +195,12 @@ describe("a map that was redrawn", () => {
   });
 });
 
+
+describe("the position of the station", () => {
+  it("is_sent_without_taking_control_of_the_robot", async () => {
+    const { navigator, fleet } = await setup();
+    navigator.sendDock("buddy");
+    expect(fleet.sent.map((request) => request.action)).toEqual(["set_dock_pose"]);
+    expect(fleet.takesControl).toEqual([false]);
+  });
+});
