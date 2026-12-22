@@ -1,6 +1,6 @@
 import type {
-  CampusBuilding, CampusBuildingTie, CampusDevice, CampusDrawRequest, CampusEmergency, CampusEmergencyKind, CampusRestartRequest,
-  CampusRoom, CampusScreenRequest, CampusSnapshot, CampusStatus, SessionUser,
+  CampusAlarmVolumes, CampusAnnouncementRequest, CampusBuilding, CampusBuildingTie, CampusDevice, CampusDrawRequest, CampusEmergency, CampusEmergencyKind, CampusRestartRequest,
+  CampusRoom, CampusScreenMedia, CampusScreenRequest, CampusSnapshot, CampusStatus, SessionUser,
 } from "@ctos/contract";
 import { HttpError } from "../auth/errors.js";
 import type { Collection, Database } from "../db/database.js";
@@ -10,6 +10,24 @@ import { SmartCampusClient } from "./smartCampusClient.js";
 
 /** Marks a campus device, so its id cannot be taken for the id of a ctOS device. */
 export const CAMPUS_ID_PREFIX = "sc:";
+
+/** The announcements ctOS made for one purpose (a warning, an emergency), kept so they can be taken back even after a restart. */
+interface NoticeGroup {
+  ids: string[];
+}
+
+/** How loud the alarms are on a kind of device when nobody has set it: a small phone in a corridor needs far less than a wall screen. */
+const DEFAULT_ALARM_VOLUME: Record<string, number> = { door: 35, access: 35, display: 60 };
+const FALLBACK_ALARM_VOLUME = 50;
+
+interface VolumeRecord {
+  percent: number;
+}
+
+interface PlacementRecord {
+  deviceId: string;
+  placeId: string;
+}
 
 interface TieRecord extends CampusBuildingTie {
   buildingId: string;
@@ -47,16 +65,22 @@ export class SmartCampusService {
   private error: string | undefined;
   private timer: NodeJS.Timeout | undefined;
   private readonly changeListeners: Array<() => void> = [];
+  private readonly volumeListeners: Array<() => void> = [];
 
   private constructor(
     private client: SmartCampusClient | null,
     private readonly fromEnvironment: boolean,
     private readonly links: Collection<StoredLink>,
+    private readonly notices: Collection<NoticeGroup>,
+    private readonly volumes: Collection<VolumeRecord>,
+    private volumeList: Record<string, number>,
     private readonly ties: Collection<TieRecord>,
     private tieList: TieRecord[],
     private readonly emergency: Pick<EmergencyService, "verifyKey">,
     private readonly pollMs: number,
     private readonly now: () => number,
+    private readonly placements: Collection<PlacementRecord>,
+    private placementList: Record<string, string>,
   ) {}
 
   static async load(
@@ -71,7 +95,13 @@ export class SmartCampusService {
     // The environment wins: a link set there is the one the administrators of the server chose, and the console cannot undo it.
     const stored = client ? null : await links.get("link");
     const used = client ?? (stored ? new SmartCampusClient(stored.url, stored.token) : null);
-    return new SmartCampusService(used, client !== null, links, ties, await ties.all(), emergency, pollSeconds * 1000, now);
+    const volumes = database.collection<VolumeRecord & { type?: string }>("campus-alarm-volumes");
+    const saved: Record<string, number> = {};
+    for (const entry of await volumes.all()) if (entry.type) saved[entry.type] = entry.percent;
+    const placements = database.collection<PlacementRecord>("campus-placements");
+    const placed: Record<string, string> = {};
+    for (const entry of await placements.all()) if (entry.deviceId) placed[entry.deviceId] = entry.placeId;
+    return new SmartCampusService(used, client !== null, links, database.collection<NoticeGroup>("campus-notices"), volumes, saved, ties, await ties.all(), emergency, pollSeconds * 1000, now, placements, placed);
   }
 
   isConfigured(): boolean {
@@ -178,6 +208,7 @@ export class SmartCampusService {
       name: device.name || device.typeLabel,
       mode: device.mode,
       ...(device.roomId ? { roomId: device.roomId } : {}),
+      ...(this.placementList[device.id] ? { placeId: this.placementList[device.id] } : {}),
       ...(device.buildingId ? { buildingId: device.buildingId } : {}),
       groups: device.groups,
       online: device.online,
@@ -188,7 +219,29 @@ export class SmartCampusService {
       telemetry: device.telemetry,
     }));
     const emergencies: CampusEmergency[] = (remote?.emergencies ?? []).map((emergency) => ({ ...emergency, startedAt: new Date(emergency.startedAt).toISOString() }));
-    return { status: this.status(), buildings, rooms, roomStatuses: remote?.roomStatuses ?? [], devices, emergencies };
+    const alarmVolumes: CampusAlarmVolumes = {};
+    for (const type of new Set(devices.map((device) => device.type))) alarmVolumes[type] = this.alarmVolumeOf(type);
+    return { status: this.status(), buildings, rooms, roomStatuses: remote?.roomStatuses ?? [], devices, emergencies, alarmVolumes };
+  }
+
+  /** How loud the alarms of ctOS are on a kind of device: what an admin set, else a default for that kind. */
+  alarmVolumeOf(type: string): number {
+    return this.volumeList[type] ?? DEFAULT_ALARM_VOLUME[type] ?? FALLBACK_ALARM_VOLUME;
+  }
+
+  /** Sets it for one kind of device. The devices keep the level with the screen they are sent, so it needs no new app. */
+  async setAlarmVolume(type: string, percent: number): Promise<void> {
+    if (!Number.isInteger(percent) || percent < 0 || percent > 100) throw new HttpError(400, "invalid_command", "The volume is a whole number from 0 to 100");
+    if (!this.snapshot().devices.some((device) => device.type === type)) throw new HttpError(404, "not_found", "There is no such kind of device on the campus");
+    this.volumeList = { ...this.volumeList, [type]: percent };
+    await this.volumes.put(type, { type, percent } as VolumeRecord);
+    this.volumeListeners.forEach((listener) => listener());
+    this.changeListeners.forEach((listener) => listener());
+  }
+
+  /** Called when a volume was changed, so an alarm that is sounding can be sent again at the new level. */
+  onVolumeChange(listener: () => void): void {
+    this.volumeListeners.push(listener);
   }
 
   /** Ties a building to a ctOS site and the departments that use it, or clears the tie. */
@@ -236,11 +289,64 @@ export class SmartCampusService {
     await this.refresh();
   }
 
+  /** The place of the map of ctOS a campus device was marked at, if any. */
+  placeOf(id: string): string | undefined {
+    return this.placementList[id.startsWith(CAMPUS_ID_PREFIX) ? id.slice(CAMPUS_ID_PREFIX.length) : id];
+  }
+
+  /** Marks where a campus device is on the map (null clears the mark). The map of ctOS is the one that knows places, so the check is the caller's. */
+  async place(id: string, placeId: string | null): Promise<void> {
+    const device = this.deviceOf(id);
+    if (placeId === null) {
+      delete this.placementList[device.campusId];
+      await this.placements.delete(device.campusId);
+    } else {
+      this.placementList[device.campusId] = placeId;
+      await this.placements.put(device.campusId, { deviceId: device.campusId, placeId });
+    }
+    this.changeListeners.forEach((listener) => listener());
+  }
+
+  /** Keeps a picture or a video on SmartCampus and says how a screen asks for it. */
+  async uploadMedia(bytes: Buffer, contentType: string, name: string, actor: string): Promise<CampusScreenMedia> {
+    return this.link().upload<CampusScreenMedia>(`/media?name=${encodeURIComponent(name)}&person=${encodeURIComponent(actor)}`, bytes, contentType);
+  }
+
+  /** Offers a WebRTC data channel to a live screen. False when the screen is not connected. */
+  async sendOffer(deviceId: string, castId: string, screenId: string, sdp: string): Promise<boolean> {
+    const answer = await this.link().request<{ sent: boolean }>("POST", "/signal/offer", { deviceId: this.rawId(deviceId), castId, screenId, sdp });
+    return answer.sent;
+  }
+
+  async sendClose(deviceId: string, castId: string): Promise<void> {
+    await this.link().request("POST", "/signal/close", { deviceId: this.rawId(deviceId), castId });
+  }
+
+  /** What screens answered to offers. SmartCampus holds the call a few seconds when nothing is waiting. */
+  async takeSignals(waitSeconds: number): Promise<Array<{ deviceId: string; castId: string; kind: "answer" | "failed"; sdp?: string; reason?: string }>> {
+    if (!this.client) return [];
+    const answer = await this.client.request<{ signals: Array<{ deviceId: string; castId: string; kind: "answer" | "failed"; sdp?: string; reason?: string }> }>("GET", `/signals?wait=${waitSeconds}`, undefined, (waitSeconds + 4) * 1000);
+    return answer.signals.map((signal) => ({ ...signal, deviceId: `${CAMPUS_ID_PREFIX}${signal.deviceId}` }));
+  }
+
+  private rawId(id: string): string {
+    return id.startsWith(CAMPUS_ID_PREFIX) ? id.slice(CAMPUS_ID_PREFIX.length) : id;
+  }
+
+  /** Pictures for live screens. SmartCampus never queues them: a late picture is worthless. Returns how many screens got one. */
+  async sendFrames(frames: Array<{ deviceId: string; screenId: string; data: string }>): Promise<number> {
+    if (frames.length === 0 || !this.client) return 0;
+    const wire = frames.map((frame) => ({ ...frame, deviceId: frame.deviceId.startsWith(CAMPUS_ID_PREFIX) ? frame.deviceId.slice(CAMPUS_ID_PREFIX.length) : frame.deviceId }));
+    return (await this.client.request<{ sent: number }>("POST", "/frames", { frames: wire })).sent;
+  }
+
   /** Opens a ctOS screen on one device and gives its id, which the strokes of an AI are sent to. */
   async openScreen(id: string, request: CampusScreenRequest, actor: string): Promise<{ screenId: string }> {
     const device = this.deviceOf(id);
     if (!device.canShowScreens) throw new HttpError(409, "invalid_command", "This device has no screen");
-    const answer = await this.link().request<{ screenId: string }>("PUT", `/devices/${device.campusId}/screen`, { ...request, person: actor });
+    // A screen with an alarm carries the volume of this kind of device, which the device keeps with it.
+    const volume = request.alarm && request.alarmVolume === undefined ? { alarmVolume: this.alarmVolumeOf(device.type) } : {};
+    const answer = await this.link().request<{ screenId: string }>("PUT", `/devices/${device.campusId}/screen`, { ...request, ...volume, person: actor });
     await this.refresh();
     return answer;
   }
@@ -254,6 +360,26 @@ export class SmartCampusService {
     const device = this.deviceOf(id);
     await this.link().request("DELETE", `/devices/${device.campusId}/screen?person=${encodeURIComponent(actor)}`);
     await this.refresh();
+  }
+
+  /** Says something on every screen and speaker of the campus. The chime is the one SmartCampus has for the priority. */
+  async announce(request: CampusAnnouncementRequest, actor: string, group?: string): Promise<string> {
+    const made = await this.link().request<{ announcementId: string }>("POST", "/announcements", { ...request, chime: true, person: actor });
+    if (group) await this.notices.put(group, { ids: [...((await this.notices.get(group))?.ids ?? []), made.announcementId].slice(-50) });
+    return made.announcementId;
+  }
+
+  /** Takes back everything announced for one purpose, so it does not stay on the screens once it no longer holds. */
+  async withdrawGroup(group: string, actor: string): Promise<void> {
+    const ids = (await this.notices.get(group))?.ids ?? [];
+    if (ids.length === 0) return;
+    await this.notices.delete(group);
+    await this.withdraw(ids, actor);
+  }
+
+  /** Takes announcements back off the screens, for a warning that no longer holds. A failure is not worth telling anybody. */
+  async withdraw(announcementIds: string[], actor: string): Promise<void> {
+    await Promise.allSettled(announcementIds.map((id) => this.link().request("DELETE", `/announcements/${encodeURIComponent(id)}?person=${encodeURIComponent(actor)}`)));
   }
 
   /** Opens the same screen on every campus device that has a display. Used to show the emergencies of ctOS. */

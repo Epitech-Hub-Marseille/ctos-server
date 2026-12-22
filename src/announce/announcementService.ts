@@ -18,6 +18,24 @@ const EXTERNAL_QUIET_MS = 20_000;
 const CAMERA_BEEP_QUIET_MS = 3_000;
 
 /** Has devices announce aloud what overrides them. */
+/** 16 kHz, 16 bit, mono PCM in the header of a WAV file. */
+export function wavOf(pcm: Buffer): Buffer {
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(16_000, 24);
+  header.writeUInt32LE(32_000, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
 export class AnnouncementService {
   private readonly announcer: Announcer;
   /** The last announcement on its way to each device, so that they arrive in order. */
@@ -49,6 +67,18 @@ export class AnnouncementService {
     if (!this.voice) return;
     this.fleet.listDevices().filter((device) => this.fleet.canAnnounce(device.id))
       .forEach((device) => this.say(device.id, { sentence, isImportant: true }, undefined, slot));
+  }
+
+  /**
+   * A sentence as it is put on air for a robot, with the chime of its slot, as a 16 kHz mono WAV file. Null without a voice. For what
+   * is said on the campus, where the speakers are not robots (decision 0030).
+   */
+  async spokenWav(sentence: string, isImportant: boolean, slot: "notice" | "emergency"): Promise<Buffer | null> {
+    if (!this.voice) return null;
+    const speech = await this.voice(sentence);
+    const id = this.chimeSettings.get()[slot];
+    const chime = id === LEGACY_CHIME ? undefined : id === NO_CHIME ? "none" : chimeSound(id) ?? undefined;
+    return wavOf(onAir(speech, isImportant, chime));
   }
 
   /** The chimes to choose from and the choice for each kind of announcement. */

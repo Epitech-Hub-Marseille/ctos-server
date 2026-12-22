@@ -59,6 +59,21 @@ describe("emergency service", () => {
     expect((await service.lift(admin, key)).kind).toBe("none");
   });
 
+  it("says when nobody has a window open any more, and when an emergency begins", async () => {
+    const { service } = await setup();
+    let calm = 0;
+    service.onCalm(() => calm++);
+    service.arm(admin, "lockdown");
+    service.arm(admin, "ai-shutdown");
+    service.disarm(admin, "lockdown");
+    expect(calm).toBe(0);
+    service.disarm(admin, "ai-shutdown");
+    expect(calm).toBe(1);
+    const { key } = await service.keyOf(admin);
+    await service.start(admin, "ai-shutdown", key);
+    expect(calm).toBe(2);
+  });
+
   it("warns once per procedure, then not again within the cooldown, and never under lockdown", async () => {
     const { service, clock } = await setup();
     const kinds: string[] = [];

@@ -41,6 +41,7 @@ export class EmergencyService {
   private readonly failures = new Map<string, { count: number; lockedUntil: number }>();
   private readonly changeListeners: Listener[] = [];
   private readonly noticeListeners: Array<(kind: EmergencyKind) => void> = [];
+  private readonly calmListeners: Array<() => void> = [];
 
   private constructor(
     private readonly keys: Collection<KeyEntry>,
@@ -77,6 +78,11 @@ export class EmergencyService {
     this.noticeListeners.push(listener);
   }
 
+  /** Nobody has a window open any more, or an emergency began: a warning that was given no longer holds. */
+  onCalm(listener: () => void): void {
+    this.calmListeners.push(listener);
+  }
+
   /**
    * An admin opened the window of an emergency and may enter a key. The first time (and then at most once a
    * minute for each procedure) every robot is warned, and told which procedure it is. Nothing is announced under lockdown, there is nothing left to warn.
@@ -92,6 +98,8 @@ export class EmergencyService {
 
   disarm(user: Pick<SessionUser, "username">, kind: EmergencyKind): void {
     this.armed.delete(`${user.username}|${kind}`);
+    const now = this.now();
+    if (![...this.armed.values()].some((until) => until > now)) this.calmListeners.forEach((listener) => listener());
   }
 
   /** Starts an emergency with the key of the admin who asks. */
@@ -100,6 +108,7 @@ export class EmergencyService {
     if (this.current.kind === kind) return this.state();
     if (this.isLockdown()) throw new HttpError(409, "invalid_command", "The lockdown has to be lifted first");
     this.armed.delete(`${user.username}|${kind}`);
+    this.calmListeners.forEach((listener) => listener());
     await this.change({ kind, since: new Date(this.now()).toISOString(), by: user.displayName });
     log("emergency.started", { kind, actor: user.username });
     return this.state();
