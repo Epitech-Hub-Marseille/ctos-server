@@ -33,11 +33,29 @@ export class StillGrabber {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /** Devices a cast of a campus screen holds on to: an AI that is done looking must not take their pictures away. */
+  private readonly held = new Map<string, number>();
+
   want(deviceId: string): void {
     this.wanted.add(deviceId);
   }
 
-  release(deviceId: string): void {
+  hold(deviceId: string): void {
+    this.held.set(deviceId, (this.held.get(deviceId) ?? 0) + 1);
+    this.wanted.add(deviceId);
+  }
+
+  unhold(deviceId: string): void {
+    const left = (this.held.get(deviceId) ?? 1) - 1;
+    if (left > 0) this.held.set(deviceId, left);
+    else {
+      this.held.delete(deviceId);
+      this.release(deviceId, true);
+    }
+  }
+
+  release(deviceId: string, force = false): void {
+    if (!force && (this.held.get(deviceId) ?? 0) > 0) return;
     this.wanted.delete(deviceId);
     this.lastJpegAt.delete(deviceId);
     this.stopDecoder(deviceId);

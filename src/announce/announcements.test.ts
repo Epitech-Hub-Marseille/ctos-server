@@ -198,4 +198,15 @@ describe("AnnouncementService", () => {
     expect(said).toHaveLength(0);
     expect(() => announcements.announce({ kind: "lockdown", deviceId: "dev-1" }, user)).toThrow(/cannot announce/);
   });
+
+  it("gives_the_campus_a_spoken_sentence_with_its_chime_as_a_wav_file", async () => {
+    const { announcements, said } = service();
+    const wav = await announcements.spokenWav("Emergency. Central lockdown.", true, "emergency");
+    expect(said).toEqual(["Emergency. Central lockdown."]);
+    expect(wav!.subarray(0, 4).toString()).toBe("RIFF");
+    expect(wav!.subarray(8, 12).toString()).toBe("WAVE");
+    expect(wav!.readUInt32LE(24)).toBe(16_000);
+    expect(wav!.readUInt32LE(40)).toBe(wav!.length - 44);
+    expect(wav!.length).toBeGreaterThan(1000);
+  });
 });

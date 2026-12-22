@@ -32,6 +32,7 @@ import type { AnnouncementService } from "./announce/announcementService.js";
 import { VOLUME_CHANNELS } from "./announce/deviceVolumes.js";
 import type { PeopleService } from "./people/peopleService.js";
 import type { MaintenanceCodes } from "./people/maintenanceCodes.js";
+import type { CastService } from "./campus/castService.js";
 import type { SmartCampusService } from "./smartcampus/smartCampusService.js";
 import { CAMPUS_EMERGENCY_KINDS, type CampusBuildingTie } from "@ctos/contract";
 import type { EmergencyService } from "./emergency/emergencyService.js";
@@ -66,6 +67,7 @@ export interface AppDependencies {
   emergency: EmergencyService;
   /** The campus (SmartCampus) ctOS is linked to, decision 0030. */
   smartCampus: SmartCampusService;
+  casts: CastService;
   announcements: AnnouncementService;
   phones: PhoneService;
   local: LocalAccounts | null;
@@ -594,6 +596,12 @@ export function createApp(deps: AppDependencies) {
     await deps.smartCampus.disconnect();
     res.json(deps.smartCampus.snapshot());
   }));
+  // How loud the alarms of ctOS are on each kind of device of the campus.
+  api.put("/campus/alarm-volume", guard("admin"), asyncHandler(async (req, res) => {
+    const body = z.object({ type: z.string().min(1).max(40), percent: z.number().int().min(0).max(100) }).strict().parse(req.body);
+    await deps.smartCampus.setAlarmVolume(body.type, body.percent);
+    res.json(deps.smartCampus.snapshot());
+  }));
   api.post("/campus/refresh", guard("operator"), asyncHandler(async (_req, res) => {
     await deps.smartCampus.refresh();
     res.json(deps.smartCampus.snapshot());
@@ -621,7 +629,10 @@ export function createApp(deps: AppDependencies) {
   api.put("/campus/devices/:id/screen", guard("operator"), asyncHandler(async (req, res) => {
     const body = z.object({
       tab: z.string().trim().min(1).max(40),
-      kind: z.enum(["canvas", "text", "emergency"]).default("canvas"),
+      kind: z.enum(["canvas", "text", "emergency", "image", "video", "live", "navigation"]).default("canvas"),
+      fullscreen: z.boolean().optional(),
+      header: z.object({ name: z.string().trim().min(1).max(80), info: z.string().trim().max(160).optional(), location: z.string().trim().max(120).optional() }).optional(),
+      media: z.object({ assetId: z.string().min(1).max(64), sha256: z.string().regex(/^[0-9a-f]{64}$/), size: z.number().int().positive(), mime: z.string().max(60) }).optional(),
       title: z.string().trim().max(60).optional(),
       lines: z.array(z.string().trim().max(120)).max(12).default([]),
       expiresInSeconds: z.number().int().min(5).max(86_400).optional(),
@@ -636,6 +647,63 @@ export function createApp(deps: AppDependencies) {
   api.delete("/campus/devices/:id/screen", guard("operator"), asyncHandler(async (req, res) => {
     await deps.smartCampus.closeScreen(campusDeviceId.parse(req.params.id), user(res).displayName);
     res.sendStatus(204);
+  }));
+  // ---- Pictures on the screens of the campus: casts, files and navigation notes ----------------------------
+  api.get("/campus/casts", guard("operator"), (_req, res) => void res.set("Cache-Control", "no-store").json(deps.casts.list(user(res))));
+  api.post("/campus/casts", guard("operator"), asyncHandler(async (req, res) => {
+    const source = z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("device"), deviceId: z.string().min(1).max(64) }),
+      z.object({ kind: z.literal("screenshare") }),
+      z.object({
+        kind: z.literal("media"),
+        type: z.enum(["image", "video"]),
+        media: z.object({ assetId: z.string().min(1).max(64), sha256: z.string().regex(/^[0-9a-f]{64}$/), size: z.number().int().positive(), mime: z.string().max(60) }),
+      }),
+    ]);
+    const body = z.object({
+      source,
+      targets: z.array(campusDeviceId).min(1).max(40),
+      title: z.string().trim().min(1).max(40).optional(),
+      transport: z.enum(["frames", "webrtc"]).optional(),
+      fullscreen: z.boolean().optional(),
+      expiresInSeconds: z.number().int().min(5).max(86_400).optional(),
+    }).parse(req.body);
+    res.status(201).json(await deps.casts.start(user(res), body));
+  }));
+  // The video of a screen share: the pieces of a recording the console makes of its screen, in order, as the body of each call.
+  api.post("/campus/casts/:id/video", guard("operator"), express.raw({ type: "application/octet-stream", limit: "8mb" }), asyncHandler(async (req, res) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new HttpError(400, "invalid_command", "A piece of the recording is expected");
+    deps.casts.onScreenshareVideo(String(req.params.id), user(res), req.body);
+    res.sendStatus(204);
+  }));
+  api.delete("/campus/casts/:id", guard("operator"), asyncHandler(async (req, res) => {
+    await deps.casts.stop(String(req.params.id), user(res));
+    res.sendStatus(204);
+  }));
+  // One JPEG of a screen share, sent by the console of the person who started it. The body is the picture itself.
+  api.post("/campus/casts/:id/frame", guard("operator"), express.raw({ type: "image/jpeg", limit: "300kb" }), asyncHandler(async (req, res) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length < 4 || req.body[0] !== 0xff || req.body[1] !== 0xd8) throw new HttpError(400, "invalid_command", "A JPEG picture is expected");
+    await deps.casts.onScreenshare(String(req.params.id), user(res), req.body.toString("base64"));
+    res.sendStatus(204);
+  }));
+  api.post("/campus/media", guard("operator"), express.raw({ type: (req) => /^(image|video)\//.test(req.headers["content-type"] ?? ""), limit: "50mb" }), asyncHandler(async (req, res) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new HttpError(400, "invalid_command", "Send the picture or the video as the body, with its type");
+    const name = typeof req.query.name === "string" ? req.query.name.slice(0, 120) : "upload";
+    res.status(201).json(await deps.smartCampus.uploadMedia(req.body, String(req.headers["content-type"]), name, user(res).displayName));
+  }));
+  api.post("/campus/navigation", guard("operator"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      destination: z.string().trim().min(1).max(120),
+      targets: z.array(campusDeviceId).min(1).max(40),
+      expiresInSeconds: z.number().int().min(5).max(3600).optional(),
+    }).parse(req.body);
+    res.status(201).json(await deps.casts.navigate(user(res), body));
+  }));
+  api.put("/campus/devices/:id/place", guard("operator"), asyncHandler(async (req, res) => {
+    const body = z.object({ placeId: z.string().min(1).max(120).nullable() }).parse(req.body);
+    if (body.placeId !== null && !deps.campus.store.get().places.some((place) => place.id === body.placeId)) throw new HttpError(404, "not_found", "The map has no such place");
+    await deps.smartCampus.place(campusDeviceId.parse(req.params.id), body.placeId);
+    res.json(deps.smartCampus.snapshot());
   }));
   api.post("/campus/emergencies", guard("admin"), asyncHandler(async (req, res) => {
     const body = z.object({ kind: z.enum(CAMPUS_EMERGENCY_KINDS), key: z.string().max(32), instructions: z.string().trim().min(1).max(400).optional(), testMode: z.boolean().default(false) }).parse(req.body);

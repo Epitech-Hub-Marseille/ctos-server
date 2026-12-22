@@ -37,6 +37,10 @@ const schema = z.object({
   CAMERA_SOUND: z.enum(["blip-tone", "tone-blip"]).default("blip-tone"),
   /** The vision service of vision/, to recognise faces here. Without it devices recognise by themselves. */
   VISION_URL: z.string().optional(),
+  /** The address campus screens reach this server at over UDP, for WebRTC. Without it, the host of PUBLIC_URL when that is an IPv4 address. */
+  RTC_ADDRESS: z.string().optional(),
+  /** The UDP ports WebRTC may use, as "first-last". The container publishes the same range. */
+  RTC_PORTS: z.string().regex(/^\d+-\d+$/).default("40000-40100"),
   /** The campus (SmartCampus) to link to, and the token of the ctOS link made in its console. Both or neither. */
   SMARTCAMPUS_URL: z.string().optional(),
   SMARTCAMPUS_LINK_TOKEN: z.string().optional(),
@@ -150,6 +154,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     sessionTtlHours: raw.SESSION_TTL_HOURS,
     corsOrigin: raw.CORS_ORIGIN,
     voiceUrl: raw.VOICE_URL || undefined,
+    rtc: {
+      address: raw.RTC_ADDRESS || (/^https?:\/\/(\d{1,3}(?:\.\d{1,3}){3})(?::|\/|$)/.exec(raw.PUBLIC_URL)?.[1]),
+      ports: raw.RTC_PORTS.split("-").map(Number) as [number, number],
+    },
     smartCampus: raw.SMARTCAMPUS_URL && raw.SMARTCAMPUS_LINK_TOKEN
       ? { url: raw.SMARTCAMPUS_URL.replace(/\/$/, ""), token: raw.SMARTCAMPUS_LINK_TOKEN, pollSeconds: raw.SMARTCAMPUS_POLL_SECONDS }
       : null,

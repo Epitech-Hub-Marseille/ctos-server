@@ -105,6 +105,66 @@ describe("emergencyScreenOf", () => {
     expect(emergencyScreenOf("none")).toBeNull();
   });
 
+  it("carries the alarm of the lockdown and of the AI shutdown to the campus screens", () => {
+    expect(emergencyScreenOf("lockdown")?.alarm).toBe("lockdown");
+    expect(emergencyScreenOf("ai-shutdown")?.alarm).toBe("shutdown");
+  });
+
+  it("takes back what it announced for one purpose, also after a restart, and only that", async () => {
+    const database = new MemoryDatabase();
+    const calls: Array<{ method: string; path: string }> = [];
+    let n = 0;
+    const fetcher = (async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname.replace("/api/ctos", "");
+      calls.push({ method: init.method ?? "GET", path });
+      return new Response(JSON.stringify(path === "/announcements" ? { announcementId: `A${++n}` } : {}), { status: 200 });
+    }) as unknown as typeof fetch;
+    const load = () => SmartCampusService.load(database, new SmartCampusClient("http://campus.test", "sctl_x", fetcher), { verifyKey: async () => undefined });
+    const first = await load();
+    await first.announce({ text: "Warning" }, "ctOS", "warning");
+    await first.announce({ text: "Emergency" }, "ctOS", "emergency");
+    const again = await load();
+    await again.withdrawGroup("emergency", "ctOS");
+    expect(calls.filter((call) => call.method === "DELETE").map((call) => call.path.split("?")[0])).toEqual(["/announcements/A2"]);
+    await again.withdrawGroup("emergency", "ctOS");
+    expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("sets how loud the alarms are for each kind of device, keeps it, and sends it with the screen of an alarm", async () => {
+    const database = new MemoryDatabase();
+    const calls: Array<{ path: string; body?: Record<string, unknown> }> = [];
+    const fetcher = (async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname.replace("/api/ctos", "");
+      calls.push({ path, body: init.body ? JSON.parse(String(init.body)) : undefined });
+      return new Response(JSON.stringify(path === "/state" ? state : { screenId: "s1" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const load = () => SmartCampusService.load(database, new SmartCampusClient("http://campus.test", "sctl_x", fetcher), { verifyKey: async () => undefined });
+    const service = await load();
+    await service.refresh();
+    expect(service.snapshot().alarmVolumes).toMatchObject({ door: 35 });
+    await expect(service.setAlarmVolume("door", 140)).rejects.toThrow();
+    await expect(service.setAlarmVolume("hologram", 10)).rejects.toThrow();
+    let heard = 0;
+    service.onVolumeChange(() => heard++);
+    await service.setAlarmVolume("door", 20);
+    expect(heard).toBe(1);
+    await service.openScreen("sc:d1", { tab: "ctOS EMERGENCY", kind: "emergency", alarm: "lockdown" }, "ctOS");
+    expect(calls.findLast((call) => call.path.endsWith("/screen"))?.body).toMatchObject({ alarm: "lockdown", alarmVolume: 20 });
+    // A screen without an alarm carries no volume, and a restart of the server keeps the level.
+    await service.openScreen("sc:d1", { tab: "Notes", kind: "canvas" }, "Ada");
+    expect(calls.findLast((call) => call.path.endsWith("/screen"))?.body).not.toHaveProperty("alarmVolume");
+    const again = await load();
+    await again.refresh();
+    expect(again.snapshot().alarmVolumes.door).toBe(20);
+  });
+
+  it("announces on the campus with the priority and the person", async () => {
+    const { calls, make } = setup();
+    const service = await make();
+    await service.announce({ title: "EMERGENCY", text: "Isolated.", priority: "urgent" }, "ctOS");
+    expect(calls.find((call) => call.path === "/announcements")).toMatchObject({ method: "POST", body: { text: "Isolated.", priority: "urgent", chime: true, person: "ctOS" } });
+  });
+
   describe("a link made from the console", () => {
     const state = { buildings: [], rooms: [], roomStatuses: [], devices: [], emergencies: [] };
     const answers = (ok: boolean) => vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {

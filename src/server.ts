@@ -13,7 +13,11 @@ import { AiSessions } from "./ai/aiSessions.js";
 import { RtspCameras } from "./cameras/rtspCameras.js";
 import { DoorService } from "./doors/doorService.js";
 import { CampusStore } from "./campus/campusStore.js";
+import { CastService } from "./campus/castService.js";
 import { Navigator } from "./campus/navigator.js";
+import { RtcLink } from "./campus/rtcLink.js";
+import { shrinkJpeg } from "./campus/shrinkJpeg.js";
+import { DeviceFeeds, ScreenShareFeed } from "./campus/videoFeed.js";
 import { AiViews } from "./ai/aiViews.js";
 import { StillGrabber } from "./ai/stillGrabber.js";
 import { ApiKeyService } from "./auth/apiKeys.js";
@@ -150,9 +154,40 @@ export async function createRuntime(config: Config, database: Database) {
   const idleEars = setInterval(() => hearing.dropIdle(), IDLE_EARS_CHECK_MS).unref();
 
   const aiSessions = new AiSessions();
-  const grabber = new StillGrabber((deviceId, jpeg) => aiSessions.putFrame(deviceId, jpeg));
+  // The pictures of a robot or a camera go to the AIs that look at it and to the campus screens that show it.
+  const deviceFeeds = new DeviceFeeds();
+  let castPicture: (deviceId: string, jpeg: string) => void = () => undefined;
+  const grabber = new StillGrabber((deviceId, jpeg) => {
+    aiSessions.putFrame(deviceId, jpeg);
+    castPicture(deviceId, jpeg);
+  });
+  const casts = new CastService({
+    campus: smartCampus,
+    canView: (user, unit) => clearance.canView(user, unit),
+    units: () => org.list(),
+    map: () => campusStore.get(),
+    watch: (deviceId, watcherId, user) => {
+      const device = fleet.getDevice(deviceId);
+      if (!device) return undefined;
+      fleet.watchVideo(deviceId, `cast:${watcherId}`, user.username, user.displayName);
+      grabber.hold(deviceId);
+      const placeId = navigator.poseOf(deviceId)?.placeId;
+      const place = placeId ? campusStore.get().places.find((candidate) => candidate.id === placeId) : undefined;
+      return { name: device.name, info: device.batteryPercent < 100 ? `${device.model}, ${device.batteryPercent} %` : device.model, ...(place ? { location: place.name } : {}) };
+    },
+    unwatch: (deviceId, watcherId) => {
+      fleet.unwatchVideo(deviceId, `cast:${watcherId}`);
+      grabber.unhold(deviceId);
+    },
+    shrink: (jpeg) => shrinkJpeg(jpeg, 44_000),
+    rtc: new RtcLink(smartCampus, { address: config.rtc.address, ports: config.rtc.ports }),
+    feeds: deviceFeeds,
+    screenShare: () => new ScreenShareFeed(),
+  });
+  castPicture = (deviceId, jpeg) => casts.onDeviceFrame(deviceId, jpeg);
   fleet.subscribe((message) => {
     grabber.onMessage(message);
+    deviceFeeds.onMessage(message);
     if (message.type === "audio.frame") hearing.onAudio(message.deviceId, message.data);
     if (message.type === "people.seen" && message.faces) aiSessions.putMarks(message.deviceId, message.faces);
   });
@@ -198,6 +233,7 @@ export async function createRuntime(config: Config, database: Database) {
     maintenance,
     emergency,
     smartCampus,
+    casts,
     phones,
     announcements,
     local: localUsers.length > 0 ? accounts : null,
@@ -233,16 +269,43 @@ export async function createRuntime(config: Config, database: Database) {
     type: "emergency.state",
     payload: { kind: emergency.state().kind, ...(emergency.state().since ? { sinceMs: Date.parse(emergency.state().since!) } : {}) },
   });
+  // The warnings given on the campus while somebody had a window open go when it closes, and the announcements of an emergency go
+  // with the emergency. They are kept by group in the database, so a restart of the server does not leave them on the screens.
+  const withdrawWarnings = () => void smartCampus.withdrawGroup("warning", "ctOS").catch(() => undefined);
+  emergency.onCalm(withdrawWarnings);
+  // Says something on the screens and the speakers of the campus. The voice and the chime are those of the robots, so a campus
+  // that cannot be reached by voice (no voice service) still gets the words and the chime of SmartCampus.
+  const saidOnCampus = async (what: { title: string; spoken: string; text: string; priority: "important" | "urgent"; slot: "notice" | "emergency"; expiresInSeconds?: number }, group: "warning" | "emergency") => {
+    const wav = await announcements.spokenWav(what.spoken, what.priority === "urgent", what.slot).catch(() => null);
+    const request = { title: what.title, text: what.text, priority: what.priority, ...(what.expiresInSeconds && { expiresInSeconds: what.expiresInSeconds }) };
+    // If the sound is what is refused, the words and the chime of SmartCampus still go out: a warning must not be lost for its voice.
+    return smartCampus.announce({ ...request, ...(wav && { audio: wav.toString("base64") }) }, "ctOS", group).catch((error: unknown) => {
+      log("smartcampus.announce_failed", { error: error instanceof Error ? error.message : String(error), withAudio: wav !== null });
+      if (!wav) throw error;
+      return smartCampus.announce(request, "ctOS", group);
+    });
+  };
   emergency.onChange((state) => {
     fleet.listDevices().forEach((device) => sendEmergencyState(device.id));
     // The screens of the campus show it too: as a box over what they are doing, not instead of it.
     const screen = emergencyScreenOf(state.kind);
     if (screen) void smartCampus.openScreenEverywhere(screen, "ctOS").catch(() => undefined);
     else void smartCampus.closeScreensEverywhere("ctOS", EMERGENCY_SCREEN_TAB).catch(() => undefined);
+    // Whatever the campus was told about the last state is taken back, so an ended emergency leaves nothing on its screens.
+    void smartCampus.withdrawGroup("emergency", "ctOS").catch(() => undefined);
     if (state.kind === "none") return;
     announcements.announceToAll(state.kind === "lockdown"
       ? "Emergency. Central lockdown. All activity is interrupted."
       : "Emergency. The A I network is isolated. Contact administration for further notice.");
+    // The campus is told the same, spoken in the voice of ctOS with its critical chime. Its screens carry the alarm (see emergencyScreen.ts).
+    void saidOnCampus({
+      title: state.kind === "lockdown" ? "LOCKDOWN" : "EMERGENCY",
+      spoken: state.kind === "lockdown" ? "Emergency. Central lockdown. All activity is interrupted." : "Emergency. The A I network is isolated. Contact administration for further notice.",
+      text: state.kind === "lockdown" ? "Emergency. Central lockdown. All activity is interrupted." : "Emergency. The AI network is isolated. Contact administration for further notice.",
+      priority: "urgent",
+      slot: "emergency",
+      expiresInSeconds: 86_400,
+    }, "emergency").catch(() => undefined);
     for (const key of apiKeys.list()) hearing.stopAll(key.id);
     if (state.kind === "lockdown") consoleWss.clients.forEach((client) => client.close(1008, "lockdown"));
   });
@@ -251,6 +314,25 @@ export async function createRuntime(config: Config, database: Database) {
     announcements.announceToAll(kind === "lockdown"
       ? "Warning. Somebody is about to enter the code of the central lockdown."
       : "Warning. Somebody is about to enter the code of the emergency A I network shutdown.", "notice");
+    // The warning of the campus: the warning chime and the words, spoken, and the same words on its screens.
+    void saidOnCampus({
+      title: "ctOS WARNING",
+      spoken: kind === "lockdown"
+        ? "Warning. Somebody is about to enter the code of the central lockdown."
+        : "Warning. Somebody is about to enter the code of the emergency A I network shutdown.",
+      text: kind === "lockdown"
+        ? "Warning. Somebody is about to enter the code of the central lockdown."
+        : "Warning. Somebody is about to enter the code of the emergency AI network shutdown.",
+      priority: "important",
+      slot: "notice",
+      // Short on purpose: the warning is given again each minute while the window is open, and goes with it when it closes.
+      expiresInSeconds: 20,
+    }, "warning").catch(() => undefined);
+  });
+  // A volume set while an emergency is on is heard at once: the screens of the emergency are sent again with the new level.
+  smartCampus.onVolumeChange(() => {
+    const screen = emergencyScreenOf(emergency.state().kind);
+    if (screen) void smartCampus.openScreenEverywhere(screen, "ctOS").catch(() => undefined);
   });
   smartCampus.start();
   attachDeviceGateway({ wss: deviceWss, registry, fleet, people, recognition, aiRequests, plan: () => mapPlanOf(campusStore.get()), maintenance, emergencyState: sendEmergencyState, serverPrivateKey: identity.privateKey, trustProxyHops: config.trustProxyHops, handshakesPerMinute: config.handshakesPerMinute });
