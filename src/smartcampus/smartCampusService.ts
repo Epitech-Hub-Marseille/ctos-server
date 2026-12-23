@@ -8,6 +8,18 @@ import type { EmergencyService } from "../emergency/emergencyService.js";
 import { log } from "../log.js";
 import { SmartCampusClient } from "./smartCampusClient.js";
 
+/** A visitor's request from a door unit, as SmartCampus hands it over. The device id carries the campus prefix. */
+export interface CampusHelpRequest {
+  requestId: string;
+  deviceId: string;
+  deviceName: string;
+  kind: "directions" | "ask" | "help";
+  destination?: { id: string; label: string };
+  text?: string;
+  /** Who held the card that allowed an advanced request. */
+  clearedBy?: string;
+}
+
 /** Marks a campus device, so its id cannot be taken for the id of a ctOS device. */
 export const CAMPUS_ID_PREFIX = "sc:";
 
@@ -327,6 +339,18 @@ export class SmartCampusService {
     if (!this.client) return [];
     const answer = await this.client.request<{ signals: Array<{ deviceId: string; castId: string; kind: "answer" | "failed"; sdp?: string; reason?: string }> }>("GET", `/signals?wait=${waitSeconds}`, undefined, (waitSeconds + 4) * 1000);
     return answer.signals.map((signal) => ({ ...signal, deviceId: `${CAMPUS_ID_PREFIX}${signal.deviceId}` }));
+  }
+
+  /** What visitors asked of ctOS on a door unit. SmartCampus holds the call a few seconds when nothing is waiting. */
+  async takeRequests(waitSeconds: number): Promise<CampusHelpRequest[]> {
+    if (!this.client) return [];
+    const answer = await this.client.request<{ requests: CampusHelpRequest[] }>("GET", `/requests?wait=${waitSeconds}`, undefined, (waitSeconds + 4) * 1000);
+    return answer.requests.map((request) => ({ ...request, deviceId: `${CAMPUS_ID_PREFIX}${request.deviceId}` }));
+  }
+
+  /** Tells the door that asked what became of its request, so it stops waiting. */
+  async answerRequest(requestId: string, state: "answered" | "declined", message?: string): Promise<void> {
+    await this.link().request("POST", `/requests/${requestId}/answer`, { state, ...(message && { message }) });
   }
 
   private rawId(id: string): string {

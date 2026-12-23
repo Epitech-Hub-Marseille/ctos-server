@@ -14,6 +14,7 @@ import { RtspCameras } from "./cameras/rtspCameras.js";
 import { DoorService } from "./doors/doorService.js";
 import { CampusStore } from "./campus/campusStore.js";
 import { CastService } from "./campus/castService.js";
+import { HelpRequests } from "./campus/helpRequests.js";
 import { Navigator } from "./campus/navigator.js";
 import { RtcLink } from "./campus/rtcLink.js";
 import { shrinkJpeg } from "./campus/shrinkJpeg.js";
@@ -185,6 +186,14 @@ export async function createRuntime(config: Config, database: Database) {
     screenShare: () => new ScreenShareFeed(),
   });
   castPicture = (deviceId, jpeg) => casts.onDeviceFrame(deviceId, jpeg);
+  // What visitors ask of ctOS on the doors of the campus (directions, a question, help).
+  if (config.smartCampus) {
+    new HelpRequests({
+      campus: smartCampus,
+      map: () => campusStore.get(),
+      note: (text) => alerts.recordPeople(text, "info"),
+    }).start();
+  }
   fleet.subscribe((message) => {
     grabber.onMessage(message);
     deviceFeeds.onMessage(message);
